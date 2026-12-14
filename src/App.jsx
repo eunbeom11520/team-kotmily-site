@@ -2831,3 +2831,959 @@ export default function App() {
               )}
             </div>
           </main>
+
+          {/* 관리자 비주얼 에디터 사이드바 */}
+          {isAdmin && isVisualEditorOpen && (
+            <aside className="w-full lg:w-[390px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 p-4 space-y-4 shrink-0">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">관리자 비주얼 에디터</h3>
+                  <p className="text-[11px] text-slate-400">색상·배치·호칭·팝업·팀원 관리</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetAllData}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>초기화</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
+                {[
+                  { id: 'design', label: '디자인', icon: Palette },
+                  { id: 'content', label: '콘텐츠', icon: FileText },
+                  { id: 'members', label: '팀원·호칭', icon: Users },
+                  { id: 'push', label: '알림·팝업', icon: Bell }
+                ].map((t) => {
+                  const Icon = t.icon;
+                  const active = editorTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setEditorTab(t.id)}
+                      className={`py-2 rounded-lg flex flex-col items-center gap-1 cursor-pointer ${
+                        active ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {editorTab === 'design' && (
+                <div className="space-y-4 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-2">메인 컬러</label>
+                    <div className="flex flex-wrap gap-2">
+                      {COLOR_PRESETS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          onClick={() => updateField('primaryColor', c.hex)}
+                          className="w-7 h-7 rounded-full border-2 border-white shadow ring-1 ring-slate-300 flex items-center justify-center cursor-pointer"
+                          style={{ backgroundColor: c.hex }}
+                          title={c.name}
+                        >
+                          {primaryColor === c.hex && <Check className="w-3.5 h-3.5 text-white" />}
+                        </button>
+                      ))}
+                      <input
+                        type="color"
+                        value={primaryColor}
+                        onChange={(e) => updateField('primaryColor', e.target.value)}
+                        className="w-7 h-7 rounded cursor-pointer border border-slate-300"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateField('heroAlign', 'left')}
+                      className={`py-2 rounded-xl border font-bold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                        teamData.heroAlign === 'left'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <AlignLeft className="w-3.5 h-3.5" />
+                      <span>좌측 정렬</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateField('heroAlign', 'center')}
+                      className={`py-2 rounded-xl border font-bold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                        teamData.heroAlign === 'center'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <AlignCenter className="w-3.5 h-3.5" />
+                      <span>중앙 정렬</span>
+                    </button>
+                  </div>
+
+                  <ImageAssetField
+                    label="심볼 로고 이미지"
+                    value={teamData.logoImage}
+                    maxDimension={400}
+                    onChange={(val) => updateField('logoImage', val)}
+                    onClear={() => updateField('logoImage', '')}
+                  />
+
+                  <div className="space-y-1.5">
+                    <p className="font-bold text-slate-700">소개 섹션 순서</p>
+                    {teamData.aboutSectionOrder.map((sec, idx) => (
+                      <div
+                        key={sec}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+                      >
+                        <span className="font-semibold text-slate-700">{sec}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSection(idx, -1)}
+                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === teamData.aboutSectionOrder.length - 1}
+                            onClick={() => moveSection(idx, 1)}
+                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {teamData.hiddenElements.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreAllElements}
+                      className="w-full py-2 rounded-xl border border-slate-300 font-bold text-slate-700 cursor-pointer"
+                    >
+                      숨긴 요소 복원 ({teamData.hiddenElements.length}개)
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {editorTab === 'content' && (
+                <div className="space-y-4 text-xs">
+                  <form onSubmit={handleAddCustomImage} className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <p className="font-extrabold text-slate-800">추가 이미지 카드 등록</p>
+                    <input
+                      type="text"
+                      value={newCustomImg.title}
+                      onChange={(e) => setNewCustomImg({ ...newCustomImg, title: e.target.value })}
+                      placeholder="카드 제목"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newCustomImg.caption}
+                      onChange={(e) => setNewCustomImg({ ...newCustomImg, caption: e.target.value })}
+                      placeholder="카드 설명"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <ImageAssetField
+                      value={newCustomImg.image}
+                      maxDimension={1200}
+                      onChange={(val) => setNewCustomImg({ ...newCustomImg, image: val })}
+                      onClear={() => setNewCustomImg({ ...newCustomImg, image: '' })}
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      + 카드 추가
+                    </button>
+                  </form>
+
+                  <form onSubmit={handleAddSponsor} className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <p className="font-extrabold text-slate-800">새 스폰서 추가</p>
+                    <input
+                      type="text"
+                      value={newSponsor.name}
+                      onChange={(e) => setNewSponsor({ ...newSponsor, name: e.target.value })}
+                      placeholder="스폰서 이름 *"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newSponsor.tier}
+                      onChange={(e) => setNewSponsor({ ...newSponsor, tier: e.target.value })}
+                      placeholder="등급 (예: 공식 스폰서)"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newSponsor.url}
+                      onChange={(e) => setNewSponsor({ ...newSponsor, url: e.target.value })}
+                      placeholder="https://..."
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newSponsor.description}
+                      onChange={(e) => setNewSponsor({ ...newSponsor, description: e.target.value })}
+                      placeholder="후원 소개"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl text-white font-bold cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      + 스폰서 추가
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {editorTab === 'members' && (
+                <div className="space-y-4 text-xs">
+                  <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div>
+                      <p className="font-extrabold text-slate-900">호칭 문구 설정</p>
+                      <p className="text-[11px] text-slate-500">
+                        {roleTitles.leader} · {roleTitles.executive} · {roleTitles.member} ·{' '}
+                        {roleTitles.photo}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowRoleModal(true)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      호칭 변경창
+                    </button>
+                  </div>
+
+                  {pendingRequestsCount > 0 && (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                      <p className="font-extrabold text-amber-900">
+                        승인 대기 요청 ({pendingRequestsCount}건)
+                      </p>
+                      {accessRequests
+                        .filter((r) => r.status === 'pending')
+                        .map((req) => (
+                          <div
+                            key={req.id}
+                            className="p-2.5 rounded-xl bg-white border border-amber-200 space-y-1.5"
+                          >
+                            <p className="font-bold text-slate-900">
+                              {getDisplayName(req.email, req.nickname)} ({req.email})
+                            </p>
+                            <p className="text-slate-600">{req.note}</p>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleApproveRequest(req)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                              >
+                                승인
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRejectRequest(req.id)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-bold cursor-pointer"
+                              >
+                                거절
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleAddAdminEmail}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-900">관리자(팀장/임원) 추가</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newAdminNickname}
+                        onChange={(e) => setNewAdminNickname(e.target.value)}
+                        placeholder="닉네임"
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <select
+                        value={newAdminRoleKey}
+                        onChange={(e) => setNewAdminRoleKey(e.target.value)}
+                        className="px-2 py-2 rounded-lg border border-slate-300 bg-white font-bold"
+                      >
+                        <option value="leader">{roleTitles.leader}</option>
+                        <option value="executive">{roleTitles.executive}</option>
+                      </select>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="email"
+                        value={newAdminEmail}
+                        onChange={(e) => setNewAdminEmail(e.target.value)}
+                        placeholder="admin@gmail.com"
+                        className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-2 rounded-lg bg-slate-900 text-white font-bold cursor-pointer"
+                      >
+                        추가
+                      </button>
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      {adminEmails.map((adm) => (
+                        <div
+                          key={adm}
+                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-slate-200"
+                        >
+                          <span className="truncate font-semibold text-slate-800">
+                            {getDisplayName(adm)} · {getRoleTitleForEmail(adm, 'admin')}
+                          </span>
+                          {adm !== DEFAULT_ADMIN_EMAIL && adminEmails.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAdminEmail(adm)}
+                              className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={handleAddApprovedMember}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-900">승인 팀원 추가 & 호칭 지정</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newMemberNickname}
+                        onChange={(e) => setNewMemberNickname(e.target.value)}
+                        placeholder="팀원 닉네임"
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <input
+                        type="email"
+                        value={newMemberEmail}
+                        onChange={(e) => setNewMemberEmail(e.target.value)}
+                        placeholder="member@gmail.com"
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-lg text-white font-bold cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      + 팀원 등록
+                    </button>
+                    <div className="space-y-1.5 pt-1">
+                      {approvedMembers.map((memEmail) => (
+                        <div
+                          key={memEmail}
+                          className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200"
+                        >
+                          <span className="truncate font-semibold text-slate-800">
+                            {getDisplayName(memEmail)}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <select
+                              value={
+                                memberTitleMap[memEmail] ||
+                                (adminEmails.includes(memEmail) ? 'leader' : 'member')
+                              }
+                              onChange={(e) =>
+                                handleChangeMemberRoleTitle(memEmail, e.target.value)
+                              }
+                              className="px-2 py-1 rounded border border-slate-200 text-[11px] font-bold bg-slate-50"
+                            >
+                              <option value="leader">{roleTitles.leader}</option>
+                              <option value="executive">{roleTitles.executive}</option>
+                              <option value="member">{roleTitles.member}</option>
+                              <option value="photo">{roleTitles.photo}</option>
+                            </select>
+                            {!adminEmails.includes(memEmail) && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveApprovedMember(memEmail)}
+                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {editorTab === 'push' && (
+                <div className="space-y-4 text-xs">
+                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between">
+                    <div>
+                      <p className="font-extrabold text-sky-950">앱 시작 팝업 설정</p>
+                      <p className="text-[11px] text-sky-800">
+                        현재 상태: {teamData.startupPopup?.enabled ? '사용 중' : '꺼짐'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowStartupPopupConfigModal(true)}
+                      className="px-3 py-1.5 rounded-xl bg-sky-600 text-white font-bold cursor-pointer"
+                    >
+                      팝업 설정창
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={handleSendPush}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-900">푸시 알림 미리보기</p>
+                    <input
+                      type="text"
+                      value={pushDraft.title}
+                      onChange={(e) => setPushDraft({ ...pushDraft, title: e.target.value })}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <textarea
+                      rows={2}
+                      value={pushDraft.body}
+                      onChange={(e) => setPushDraft({ ...pushDraft, body: e.target.value })}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      알림 배너 테스트
+                    </button>
+                  </form>
+                </div>
+              )}
+            </aside>
+          )}
+        </div>
+
+        {/* 구글 로그인 모달 */}
+        {showLoginModal && (
+          <div
+            onClick={() => setShowLoginModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-slate-900">Google 계정 로그인</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                승인된 팀원 및 관리자 구글 계정으로 로그인할 수 있습니다. 미승인 계정도 로그인 후 승인 요청을 보낼 수 있습니다.
+              </p>
+              {loginError && (
+                <p className="text-xs font-bold text-red-600 bg-red-50 p-3 rounded-xl border border-red-200">
+                  {loginError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={isGoogleLoading}
+                onClick={handleGoogleLogin}
+                className="w-full py-3 rounded-xl text-white font-extrabold text-sm shadow cursor-pointer disabled:opacity-60"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {isGoogleLoading ? '구글 로그인 연결 중...' : 'Google 계정으로 계속하기'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 내 닉네임 변경 모달 (마이페이지) */}
+        {showNicknameModal && currentUser && (
+          <div
+            onClick={() => setShowNicknameModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleSaveMyNickname}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-slate-900">내 닉네임 변경</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowNicknameModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-500">
+                커뮤니티와 상단 배지에 표시될 닉네임을 설정하세요.
+              </p>
+              <input
+                type="text"
+                required
+                value={nicknameDraft}
+                onChange={(e) => setNicknameDraft(e.target.value)}
+                placeholder="닉네임 입력"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNicknameModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  저장
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* 관리자 호칭 변경창 */}
+        {showRoleModal && isAdmin && (
+          <div
+            onClick={() => setShowRoleModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={(e) => {
+                handleSaveRoleTitles(e);
+                setShowRoleModal(false);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">호칭 설정 (관리자)</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowRoleModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">리더 호칭</label>
+                  <input
+                    type="text"
+                    value={roleTitleDraft.leader}
+                    onChange={(e) =>
+                      setRoleTitleDraft({ ...roleTitleDraft, leader: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">임원 호칭</label>
+                  <input
+                    type="text"
+                    value={roleTitleDraft.executive}
+                    onChange={(e) =>
+                      setRoleTitleDraft({ ...roleTitleDraft, executive: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">일반 멤버 호칭</label>
+                  <input
+                    type="text"
+                    value={roleTitleDraft.member}
+                    onChange={(e) =>
+                      setRoleTitleDraft({ ...roleTitleDraft, member: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">사진 담당 호칭</label>
+                  <input
+                    type="text"
+                    value={roleTitleDraft.photo}
+                    onChange={(e) =>
+                      setRoleTitleDraft({ ...roleTitleDraft, photo: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRoleModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                >
+                  닫기
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  호칭 저장
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* 앱 시작 팝업 설정창 (관리자 전용) */}
+        {showStartupPopupConfigModal && isAdmin && (
+          <div
+            onClick={() => setShowStartupPopupConfigModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleSaveStartupPopup}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">앱 시작 팝업 설정</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowStartupPopupConfigModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!startupPopupDraft.enabled}
+                  onChange={(e) =>
+                    setStartupPopupDraft({ ...startupPopupDraft, enabled: e.target.checked })
+                  }
+                />
+                <span>앱 시작 시 팝업 띄우기</span>
+              </label>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">팝업 제목</label>
+                <input
+                  type="text"
+                  value={startupPopupDraft.title || ''}
+                  onChange={(e) =>
+                    setStartupPopupDraft({ ...startupPopupDraft, title: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">팝업 안내 문구</label>
+                <textarea
+                  rows={3}
+                  value={startupPopupDraft.message || ''}
+                  onChange={(e) =>
+                    setStartupPopupDraft({ ...startupPopupDraft, message: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <ImageAssetField
+                label="팝업 이미지 (선택)"
+                value={startupPopupDraft.image || ''}
+                maxDimension={900}
+                onChange={(val) => setStartupPopupDraft({ ...startupPopupDraft, image: val })}
+                onClear={() => setStartupPopupDraft({ ...startupPopupDraft, image: '' })}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">버튼 문구</label>
+                  <input
+                    type="text"
+                    value={startupPopupDraft.ctaText || ''}
+                    onChange={(e) =>
+                      setStartupPopupDraft({ ...startupPopupDraft, ctaText: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">이동 탭</label>
+                  <select
+                    value={startupPopupDraft.ctaTab || 'gallery'}
+                    onChange={(e) =>
+                      setStartupPopupDraft({ ...startupPopupDraft, ctaTab: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                  >
+                    <option value="about">소개</option>
+                    <option value="achievements">입상</option>
+                    <option value="gallery">사진</option>
+                    <option value="sponsors">스폰서</option>
+                    <option value="join">입단</option>
+                    <option value="members">팀원페이지</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStartupPopupConfigModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  팝업 저장
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* 앱 시작 팝업 표시 모달 */}
+        {showStartupPopupModal && teamData.startupPopup?.enabled && (
+          <div
+            onClick={() => setShowStartupPopupModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl"
+            >
+              {teamData.startupPopup.image && (
+                <img
+                  src={teamData.startupPopup.image}
+                  alt={teamData.startupPopup.title}
+                  className="w-full h-48 object-cover"
+                />
+              )}
+              <div className="p-6 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold text-white"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    {teamData.startupPopup.badge || 'NOTICE'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStartupPopupModal(false)}
+                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  {teamData.startupPopup.title}
+                </h3>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  {teamData.startupPopup.message}
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStartupPopupModal(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                  >
+                    닫기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(teamData.startupPopup.ctaTab || 'gallery');
+                      setShowStartupPopupModal(false);
+                    }}
+                    className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    {teamData.startupPopup.ctaText || '바로 보기'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 갤러리 사진 확대 라이트박스 모달 */}
+        {selectedPhoto && (
+          <div
+            onClick={() => setSelectedPhoto(null)}
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-xl w-full overflow-hidden shadow-2xl"
+            >
+              <div className="relative bg-slate-900">
+                <img
+                  src={selectedPhoto.image}
+                  alt={selectedPhoto.caption}
+                  className="w-full max-h-[65vh] object-contain mx-auto"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedPhoto(null)}
+                  className="absolute top-3 right-3 p-2 rounded-full bg-black/60 text-white hover:bg-black cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 flex items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs font-bold text-blue-600">
+                    #{selectedPhoto.category}
+                  </span>
+                  <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+                    {selectedPhoto.caption}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">{selectedPhoto.date}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPhoto(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 직접 클릭 이미지 교체 모달 */}
+        {imageEditorModal && (
+          <div
+            onClick={() => setImageEditorModal(null)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">{imageEditorModal.title}</h3>
+                <button
+                  type="button"
+                  onClick={() => setImageEditorModal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <ImageAssetField
+                value={imageEditorModal.value}
+                maxDimension={imageEditorModal.maxDimension || 1200}
+                onChange={(val) =>
+                  setImageEditorModal((prev) => (prev ? { ...prev, value: val } : null))
+                }
+                onClear={
+                  imageEditorModal.allowClear
+                    ? () => {
+                        imageEditorModal.onClear?.();
+                        setImageEditorModal(null);
+                      }
+                    : undefined
+                }
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setImageEditorModal(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (imageEditorModal.value) {
+                      imageEditorModal.onSave?.(imageEditorModal.value);
+                    }
+                    setImageEditorModal(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-white font-bold shadow cursor-pointer"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  적용하기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PWA 안내 모달 */}
+        {showPwaGuide && (
+          <div
+            onClick={() => setShowPwaGuide(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-slate-900">홈 화면 추가 안내</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPwaGuide(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                브라우저 메뉴에서 <strong>홈 화면에 추가</strong>를 선택하면 앱 아이콘처럼 바로 열 수 있습니다.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowPwaGuide(false)}
+                className="w-full py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer"
+                style={{ backgroundColor: primaryColor }}
+              >
+                확인했습니다
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </SafeRenderBoundary>
+  );
+}
