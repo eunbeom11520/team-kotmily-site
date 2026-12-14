@@ -42,7 +42,6 @@ import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 // 기본 관리자 및 팀 샘플 데이터
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
-const DEFAULT_SAVE_KEY = 'KOTMILY-TEAM-KEY';
 const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
 const DEFAULT_ROLE_TITLES = {
   leader: '팀장',
@@ -51,6 +50,20 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
+
+// 관리자 전용 랜덤 복구 키 생성 헬퍼
+const generateRandomRecoveryKey = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const pickBlock = (len) => {
+    let out = '';
+    for (let i = 0; i < len; i += 1) {
+      const idx = Math.floor(Math.random() * chars.length);
+      out += chars[idx];
+    }
+    return out;
+  };
+  return `KOTMILY-${pickBlock(4)}-${pickBlock(4)}`;
+};
 
 const INITIAL_TEAM_DATA = {
   teamName: 'team kotmily',
@@ -614,16 +627,9 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveErrorDetail, setSaveErrorDetail] = useState('');
-  const [saveKey, setSaveKey] = useState(() => {
-    try {
-      const savedKey = localStorage.getItem(STORAGE_SAVE_KEY_NAME);
-      return (savedKey || '').trim().toUpperCase() || DEFAULT_SAVE_KEY;
-    } catch {
-      return DEFAULT_SAVE_KEY;
-    }
-  });
-  const [saveKeyDraft, setSaveKeyDraft] = useState(saveKey);
-  const [showSaveKeyModal, setShowSaveKeyModal] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState('');
+  const [recoveryKeyDraft, setRecoveryKeyDraft] = useState('');
+  const [showRecoveryKeyModal, setShowRecoveryKeyModal] = useState(false);
   const [manualSaveTrigger, setManualSaveTrigger] = useState(0);
   const isDirtyRef = React.useRef(false);
 
@@ -749,6 +755,33 @@ export default function App() {
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
 
+  // 관리자 상태에서만 랜덤 복구 키 생성 및 유지
+  useEffect(() => {
+    if (!isAdmin) {
+      setRecoveryKey('');
+      setRecoveryKeyDraft('');
+      setShowRecoveryKeyModal(false);
+      return;
+    }
+
+    setRecoveryKey((prev) => {
+      if (prev) return prev;
+      try {
+        const stored = (localStorage.getItem(STORAGE_SAVE_KEY_NAME) || '').trim().toUpperCase();
+        if (stored && stored !== 'KOTMILY-TEAM-KEY') return stored;
+      } catch {
+        // 스토리지 접근 실패 시 랜덤 키 생성
+      }
+      return generateRandomRecoveryKey();
+    });
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (isAdmin && recoveryKey) {
+      setRecoveryKeyDraft(recoveryKey);
+    }
+  }, [isAdmin, recoveryKey]);
+
   // 이메일 대신 닉네임(없으면 이메일 앞부분)을 반환하는 헬퍼
   const getDisplayName = (email, fallbackName = '') => {
     const normalized = (email || '').trim().toLowerCase();
@@ -855,13 +888,13 @@ export default function App() {
       provider.setCustomParameters({ prompt: 'select_account' });
 
       setFirebaseAuthState({ enabled: true, auth, db, provider });
-      setIsFirestoreReady(false);
-
-      const safeKey = (saveKey || DEFAULT_SAVE_KEY)
+      const safeKey = (recoveryKey || '')
         .trim()
         .toUpperCase()
         .replace(/[^A-Z0-9_-]/g, '_');
-      const docRef = doc(db, 'team_velo_public', `state_${safeKey || DEFAULT_SAVE_KEY}`);
+      // 복구 키가 별도 입력/적용되지 않은 상태에서는 공용 기본 문서(state_PUBLIC_MAIN)를 구독해 모두에게 같은 화면을 보여줌
+      const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+      const docRef = doc(db, 'team_velo_public', targetDocId);
       const unsubDoc = onSnapshot(
         docRef,
         (snap) => {
@@ -948,15 +981,17 @@ export default function App() {
     } catch {
       // 초기화 오류 시 로컬 상태 유지
     }
-  }, [saveKey]);
+  }, [recoveryKey]);
 
-  // 로컬 저장 및 Firestore 동기화 (오류 포착 및 진행률 표시)
+  // 로컬 저장 및 Firestore 동기화 (70% 정체 방지 타임아웃 + 진행률 완료 처리)
   useEffect(() => {
     let localOk = true;
     let localErrMsg = '';
     setSaveProgress(15);
     try {
-      localStorage.setItem(STORAGE_SAVE_KEY_NAME, saveKey);
+      if (isAdmin && recoveryKey) {
+        localStorage.setItem(STORAGE_SAVE_KEY_NAME, recoveryKey);
+      }
       localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
       localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
       localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
@@ -979,7 +1014,7 @@ export default function App() {
         if (manualSaveTrigger > 0) {
           setSaveStatus('saved');
           setSaveErrorDetail('');
-          showToast(`저장키 [${saveKey}] 기준으로 브라우저에 저장되었습니다. (100%)`);
+          showToast('브라우저에 저장되었습니다. (100%)');
         }
       }
       return;
@@ -1009,16 +1044,29 @@ export default function App() {
       setSaveStatus('saving');
       setSaveProgress(70);
       setSaveErrorDetail('');
+
+      // 네트워크/Firebase 응답 지연 시 70%에서 멈추지 않고 안내 후 마무리
+      const stallTimer = setTimeout(() => {
+        if (cancelled) return;
+        setSaveStatus('error');
+        setSaveProgress(85);
+        setSaveErrorDetail(
+          '클라우드 응답이 지연되고 있습니다(70% 구간 타임아웃). Firebase 연결과 규칙을 확인해 주세요.'
+        );
+      }, 6000);
+
       try {
-        const safeKey = (saveKey || DEFAULT_SAVE_KEY)
+        // 별도 복구 키를 적용한 경우에만 해당 복구 키 문서에 쓰고, 기본 상태에서는 공용 문서에 저장
+        const safeKey = (isAdmin ? recoveryKey : '')
           .trim()
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '_');
-        const docRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${safeKey || DEFAULT_SAVE_KEY}`);
+        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
         await setDoc(
           docRef,
           {
-            saveKey: safeKey || DEFAULT_SAVE_KEY,
+            recoveryKey: safeKey || 'PUBLIC_MAIN',
             updatedAt: new Date().toISOString(),
             teamData,
             adminEmails,
@@ -1031,6 +1079,7 @@ export default function App() {
           },
           { merge: true }
         );
+        clearTimeout(stallTimer);
         if (cancelled) return;
         isDirtyRef.current = false;
         setSaveProgress(100);
@@ -1039,11 +1088,12 @@ export default function App() {
         if (manualSaveTrigger > 0) {
           showToast(
             localOk
-              ? `저장키 [${safeKey}]에 저장되었습니다. (100%)`
-              : `클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.`
+              ? '저장 완료되었습니다. (100%)'
+              : '클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.'
           );
         }
       } catch (err) {
+        clearTimeout(stallTimer);
         if (cancelled) return;
         const msg =
           err?.code === 'permission-denied'
@@ -1063,7 +1113,8 @@ export default function App() {
       cancelled = true;
     };
   }, [
-    saveKey,
+    isAdmin,
+    recoveryKey,
     teamData,
     adminEmails,
     approvedMembers,
@@ -1083,22 +1134,31 @@ export default function App() {
     isDirtyRef.current = true;
   };
 
-  const handleApplySaveKey = (e) => {
+  const handleApplyRecoveryKey = (e) => {
     if (e) e.preventDefault();
-    const cleaned = (saveKeyDraft || '')
+    if (!isAdmin) return;
+    const cleaned = (recoveryKeyDraft || '')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9_-]/g, '');
     if (!cleaned) {
-      setSaveErrorDetail('저장키는 영문, 숫자, 하이픈(-), 밑줄(_) 조합으로 입력해 주세요.');
+      setSaveErrorDetail('복구 키는 영문, 숫자, 하이픈(-), 밑줄(_) 조합으로 입력해 주세요.');
       setSaveStatus('error');
       return;
     }
-    setSaveKey(cleaned);
-    setSaveKeyDraft(cleaned);
-    setShowSaveKeyModal(false);
+    setRecoveryKey(cleaned);
+    setRecoveryKeyDraft(cleaned);
+    setShowRecoveryKeyModal(false);
     setSaveErrorDetail('');
-    showToast(`저장키가 [${cleaned}]로 설정되었습니다.`);
+    showToast(`관리자 복구 키 [${cleaned}]가 적용되었습니다.`);
+  };
+
+  const handleRegenerateRecoveryKey = () => {
+    if (!isAdmin) return;
+    const nextRandomKey = generateRandomRecoveryKey();
+    setRecoveryKey(nextRandomKey);
+    setRecoveryKeyDraft(nextRandomKey);
+    showToast(`새 랜덤 복구 키 [${nextRandomKey}]가 생성되었습니다.`);
   };
 
   const handleManualSave = () => {
@@ -1968,21 +2028,20 @@ export default function App() {
             </nav>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setSaveKeyDraft(saveKey);
-                  setShowSaveKeyModal(true);
-                }}
-                title="저장키 설정"
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5 text-indigo-600" />
-                <span>키: {saveKey}</span>
-              </button>
-
               {isAdmin && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryKeyDraft(recoveryKey || generateRandomRecoveryKey());
+                      setShowRecoveryKeyModal(true);
+                    }}
+                    title="관리자 전용 복구 키 확인 및 랜덤 생성"
+                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>복구 키: {recoveryKey}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleManualSave}
@@ -2834,7 +2893,7 @@ export default function App() {
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">관리자 비주얼 에디터</h3>
                   <p className="text-[11px] text-slate-400">
-                    저장키 <span className="font-bold text-slate-700">{saveKey}</span> ·{' '}
+                    복구 키 <span className="font-bold text-slate-700">{recoveryKey}</span> ·{' '}
                     {saveStatus === 'saving'
                       ? `저장 중... (${saveProgress}%)`
                       : saveStatus === 'error'
@@ -3025,7 +3084,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowPwaGuide(false)}
-                className="w-full py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer"
+                className="w-full py-2.5 rounded-xl text-white text-xs font-bold cursor-pointer"
                 style={{ backgroundColor: primaryColor }}
               >
                 확인했습니다
@@ -3034,37 +3093,46 @@ export default function App() {
           </div>
         )}
 
-        {/* 저장키 설정 모달 */}
-        {showSaveKeyModal && (
+        {/* 관리자 전용 복구 키 설정 모달 */}
+        {isAdmin && showRecoveryKeyModal && (
           <div
-            onClick={() => setShowSaveKeyModal(false)}
+            onClick={() => setShowRecoveryKeyModal(false)}
             className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
           >
             <form
-              onSubmit={handleApplySaveKey}
+              onSubmit={handleApplyRecoveryKey}
               onClick={(e) => e.stopPropagation()}
               className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-xs"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold text-slate-900">저장키(Save Key) 설정</h3>
+                <h3 className="text-base font-extrabold text-slate-900">관리자 전용 복구 키</h3>
                 <button
                   type="button"
-                  onClick={() => setShowSaveKeyModal(false)}
+                  onClick={() => setShowRecoveryKeyModal(false)}
                   className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <p className="text-slate-500 leading-relaxed">
-                같은 저장키를 입력하면 기기나 브라우저가 달라도 같은 팀 데이터를 불러오고 저장할 수 있습니다.
+                관리자 계정으로 로그인했을 때만 복구 키가 발급되며, 새 랜덤 키 생성 또는 복구 키 입력으로 데이터를 복구할 수 있습니다.
               </p>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">저장키</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-700">복구 키</label>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateRecoveryKey}
+                    className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                  >
+                    새 랜덤 키 생성
+                  </button>
+                </div>
                 <input
                   type="text"
-                  value={saveKeyDraft}
-                  onChange={(e) => setSaveKeyDraft(e.target.value.toUpperCase())}
-                  placeholder="예: KOTMILY-TEAM-KEY"
+                  value={recoveryKeyDraft}
+                  onChange={(e) => setRecoveryKeyDraft(e.target.value.toUpperCase())}
+                  placeholder="KOTMILY-XXXX-XXXX"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-900 uppercase"
                 />
               </div>
@@ -3076,7 +3144,7 @@ export default function App() {
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setShowSaveKeyModal(false)}
+                  onClick={() => setShowRecoveryKeyModal(false)}
                   className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
                 >
                   취소
@@ -3086,7 +3154,7 @@ export default function App() {
                   className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
                   style={{ backgroundColor: primaryColor }}
                 >
-                  저장키 적용
+                  복구 키 적용
                 </button>
               </div>
             </form>
