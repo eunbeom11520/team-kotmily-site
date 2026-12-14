@@ -11,7 +11,10 @@ import {
   MapPin,
   ExternalLink,
   CheckCircle2,
-  X
+  X,
+  LogIn,
+  LogOut,
+  ShieldCheck
 } from 'lucide-react';
 
 // 팀 기본 샘플 데이터 (추후 관리자/연동 기능 확장 가능)
@@ -149,6 +152,28 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('about');
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [joinSubmitted, setJoinSubmitted] = useState(false);
+
+  // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
+  const [currentUser, setCurrentUser] = useState(null); // { email, role: 'member' | 'admin' }
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [approvedMembers, setApprovedMembers] = useState([
+    'eunbeom11520@gmail.com',
+    'member@gmail.com'
+  ]);
+  const [memberPosts, setMemberPosts] = useState([
+    {
+      id: 'post-1',
+      author: 'eunbeom11520@gmail.com',
+      title: '이번 주 토요일 정기 라이딩 집결 공지',
+      content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
+      date: '오늘'
+    }
+  ]);
+  const [newPostTitle, setNewPostTitle] = useState('');
+  const [newPostContent, setNewPostContent] = useState('');
+
   const [joinForm, setJoinForm] = useState({
     name: '',
     phone: '',
@@ -173,16 +198,77 @@ export default function App() {
     setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
   };
 
+  // 로그인 처리 함수 (관리자 eunbeom11520@gmail.com 또는 승인된 팀원 이메일 지원)
+  const handleLoginSubmit = (e) => {
+    e.preventDefault();
+    const normalized = loginEmail.trim().toLowerCase();
+    if (!normalized) {
+      setLoginError('이메일을 입력해 주세요.');
+      return;
+    }
+
+    if (normalized === 'eunbeom11520@gmail.com') {
+      setCurrentUser({ email: normalized, role: 'admin' });
+      setLoginError('');
+      setShowLoginModal(false);
+      setLoginEmail('');
+      return;
+    }
+
+    if (approvedMembers.includes(normalized)) {
+      setCurrentUser({ email: normalized, role: 'member' });
+      setLoginError('');
+      setShowLoginModal(false);
+      setLoginEmail('');
+      return;
+    }
+
+    setLoginError('등록되지 않은 팀원 이메일입니다. (테스트용: eunbeom11520@gmail.com 또는 member@gmail.com)');
+  };
+
+  // 빠른 데모 로그인 핸들러
+  const handleQuickDemoLogin = (email, role) => {
+    setCurrentUser({ email, role });
+    setLoginError('');
+    setShowLoginModal(false);
+    setLoginEmail('');
+  };
+
+  // 로그아웃 처리
+  const handleLogout = () => {
+    setCurrentUser(null);
+  };
+
+  // 팀원 커뮤니티 새 글 등록
+  const handleAddPost = (e) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    if (!newPostTitle.trim() || !newPostContent.trim()) return;
+
+    setMemberPosts((prev) => [
+      {
+        id: `post-${Date.now()}`,
+        author: currentUser.email,
+        title: newPostTitle.trim(),
+        content: newPostContent.trim(),
+        date: '방금 전'
+      },
+      ...prev
+    ]);
+    setNewPostTitle('');
+    setNewPostContent('');
+  };
+
   return (
     <SafeRenderBoundary>
       <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
         {/* 상단 네비게이션 */}
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-          <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+          <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setActiveTab('about')}
-              className="flex items-center gap-2.5 text-left cursor-pointer"
+              className="flex items-center gap-2.5 text-left cursor-pointer shrink-0"
             >
               <span className="w-10 h-10 rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-sm">
                 {INITIAL_TEAM_DATA.logoText}
@@ -218,6 +304,40 @@ export default function App() {
                 );
               })}
             </nav>
+
+            {/* 우측 로그인 / 계정 상태 버튼 */}
+            <div className="flex items-center gap-2 shrink-0">
+              {currentUser ? (
+                <>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {currentUser.role === 'admin' ? '관리자' : '팀원'} · {currentUser.email}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>로그아웃</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError('');
+                    setShowLoginModal(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>로그인</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 모바일 탭 메뉴 */}
@@ -484,15 +604,177 @@ export default function App() {
           )}
 
           {activeTab === 'members' && (
-            <div className="max-w-lg mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm text-center space-y-3">
-              <Lock className="w-10 h-10 text-slate-700 mx-auto" />
-              <h2 className="text-xl font-extrabold text-slate-900">팀원 전용 공간</h2>
-              <p className="text-sm text-slate-500">
-                승인된 팀원용 주간 라이딩 설문 및 커뮤니티 공간입니다.
-              </p>
+            <div className="max-w-3xl mx-auto">
+              {!currentUser ? (
+                <div className="max-w-lg mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm text-center space-y-4">
+                  <Lock className="w-10 h-10 text-slate-700 mx-auto" />
+                  <h2 className="text-xl font-extrabold text-slate-900">팀원 전용 공간</h2>
+                  <p className="text-sm text-slate-500 leading-relaxed">
+                    승인된 팀원용 주간 라이딩 설문 및 커뮤니티 공간입니다. 로그인 후 이용해 주세요.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginError('');
+                      setShowLoginModal(true);
+                    }}
+                    className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>로그인 창 열기</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <div className="bg-blue-600 text-white rounded-3xl p-6 sm:p-8 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-bold mb-2">
+                        {currentUser.role === 'admin' ? '관리자 권한 접속 중' : '승인 팀원 접속 중'}
+                      </span>
+                      <h2 className="text-xl sm:text-2xl font-extrabold">
+                        매주 정기 라이딩 참석 설문
+                      </h2>
+                      <p className="text-sm text-blue-100 mt-1">
+                        토요일 정규 팩 편성 및 보급 준비를 위해 설문을 제출해 주세요.
+                      </p>
+                    </div>
+                    <a
+                      href="https://forms.google.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-4 py-3 rounded-xl bg-white text-slate-900 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <span>주간 설문 열기</span>
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+
+                  {/* 팀원 커뮤니티 글쓰기 */}
+                  <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <h3 className="text-base font-extrabold text-slate-900">팀원 공지 & 번개 게시판</h3>
+                    <form onSubmit={handleAddPost} className="space-y-3">
+                      <input
+                        type="text"
+                        value={newPostTitle}
+                        onChange={(e) => setNewPostTitle(e.target.value)}
+                        placeholder="공지 또는 번개 라이딩 제목"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                      />
+                      <textarea
+                        rows={2}
+                        value={newPostContent}
+                        onChange={(e) => setNewPostContent(e.target.value)}
+                        placeholder="집결 장소, 출발 시간, 코스 정보를 적어주세요."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        게시글 등록
+                      </button>
+                    </form>
+
+                    <div className="space-y-3 pt-2">
+                      {memberPosts.map((post) => (
+                        <div
+                          key={post.id}
+                          className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
+                        >
+                          <div className="flex items-center justify-between text-xs text-slate-400">
+                            <span className="font-bold text-slate-600">{post.author}</span>
+                            <span>{post.date}</span>
+                          </div>
+                          <h4 className="font-extrabold text-slate-900 text-sm">{post.title}</h4>
+                          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                            {post.content}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </main>
+
+        {/* 로그인 모달 */}
+        {showLoginModal && (
+          <div
+            onClick={() => setShowLoginModal(false)}
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 shadow-2xl space-y-5"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-extrabold text-slate-900">팀원 / 관리자 로그인</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    등록된 구글 이메일로 팀원 페이지에 입장합니다.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleLoginSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    구글 계정 이메일
+                  </label>
+                  <input
+                    type="email"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="eunbeom11520@gmail.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+
+                {loginError && (
+                  <p className="text-xs font-semibold text-red-600 bg-red-50 px-3 py-2 rounded-xl">
+                    {loginError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm cursor-pointer"
+                >
+                  이메일로 로그인
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <p className="text-[11px] font-bold text-slate-400">빠른 테스트 로그인</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleQuickDemoLogin('eunbeom11520@gmail.com', 'admin')}
+                    className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    관리자 바로 로그인
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickDemoLogin('member@gmail.com', 'member')}
+                    className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+                  >
+                    팀원 바로 로그인
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 갤러리 확대 모달 */}
         {selectedPhoto && (
