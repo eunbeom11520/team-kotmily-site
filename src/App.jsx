@@ -18,7 +18,8 @@ import {
   Edit3,
   Plus,
   Trash2,
-  Save
+  Save,
+  Send
 } from 'lucide-react';
 import { initializeApp, getApps } from 'firebase/app';
 import {
@@ -30,8 +31,8 @@ import {
   onAuthStateChanged
 } from 'firebase/auth';
 
-// 관리자 및 팀 기본 샘플 데이터 (추후 관리자/연동 기능 확장 가능)
-const ADMIN_EMAIL = 'admin@team.com';
+// 기본 관리자 및 팀 샘플 데이터
+const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
 
 const INITIAL_TEAM_DATA = {
@@ -206,18 +207,24 @@ export default function App() {
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
-  const [currentUser, setCurrentUser] = useState(null); // { email, role: 'member' | 'admin', provider?: 'google' | 'email' }
+  const [currentUser, setCurrentUser] = useState(null); // { email, role: 'member' | 'admin' | 'guest', provider: 'google' }
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const [loginEmail, setLoginEmail] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [adminEmails, setAdminEmails] = useState([DEFAULT_ADMIN_EMAIL]);
   const [approvedMembers, setApprovedMembers] = useState([
-    ADMIN_EMAIL,
+    DEFAULT_ADMIN_EMAIL,
     MEMBER_DEMO_EMAIL
   ]);
+
+  // 승인 요청 목록 & 요청 메시지 상태
+  const [accessRequests, setAccessRequests] = useState([]);
+  const [requestNote, setRequestNote] = useState('');
+  const [requestSentMessage, setRequestSentMessage] = useState('');
+
   const [memberPosts, setMemberPosts] = useState([
     {
       id: 'post-1',
-      author: ADMIN_EMAIL,
+      author: DEFAULT_ADMIN_EMAIL,
       title: '이번 주 토요일 정기 라이딩 집결 공지',
       content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
       date: '오늘'
@@ -226,7 +233,7 @@ export default function App() {
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
 
-  // 관리자 편집 상태 (팀 소개, 입상 추가, 사진 캡션/추가, 팀원 이메일 등록)
+  // 관리자 편집 상태 (팀 소개, 입상 추가, 사진 캡션/추가, 팀원/관리자 이메일 등록·삭제)
   const [teamData, setTeamData] = useState(INITIAL_TEAM_DATA);
   const [isEditingAbout, setIsEditingAbout] = useState(false);
   const [aboutDraft, setAboutDraft] = useState({
@@ -244,8 +251,10 @@ export default function App() {
   const [newPhotoCaption, setNewPhotoCaption] = useState('');
   const [newPhotoCategory, setNewPhotoCategory] = useState('정기라이딩');
   const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
 
   const isAdmin = currentUser?.role === 'admin';
+  const isApprovedMember = currentUser?.role === 'member' || currentUser?.role === 'admin';
 
   const [joinForm, setJoinForm] = useState({
     name: '',
@@ -283,7 +292,7 @@ export default function App() {
           return;
         }
         const normalized = user.email.trim().toLowerCase();
-        if (normalized === ADMIN_EMAIL) {
+        if (adminEmails.includes(normalized)) {
           setCurrentUser({ email: normalized, role: 'admin', provider: 'google' });
         } else if (approvedMembers.includes(normalized)) {
           setCurrentUser({ email: normalized, role: 'member', provider: 'google' });
@@ -294,9 +303,20 @@ export default function App() {
 
       return () => unsubscribe();
     } catch {
-      // 환경 설정 오류 시 기본 이메일 로그인으로 동작
+      // 환경 설정 오류 시 대기 상태 유지
     }
-  }, [approvedMembers]);
+  }, [adminEmails, approvedMembers]);
+
+  // 승인된 명단에 추가되면 미승인 상태도 즉시 승인 역할로 승격
+  useEffect(() => {
+    if (!currentUser?.email) return;
+    const normalized = currentUser.email.trim().toLowerCase();
+    if (adminEmails.includes(normalized) && currentUser.role !== 'admin') {
+      setCurrentUser((prev) => (prev ? { ...prev, role: 'admin' } : prev));
+    } else if (approvedMembers.includes(normalized) && currentUser.role === 'guest') {
+      setCurrentUser((prev) => (prev ? { ...prev, role: 'member' } : prev));
+    }
+  }, [adminEmails, approvedMembers, currentUser]);
 
   const handleJoinSubmit = (e) => {
     e.preventDefault();
@@ -305,41 +325,58 @@ export default function App() {
     setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
   };
 
-  // 이메일 로그인 처리 함수
-  const handleLoginSubmit = (e) => {
+  // 로그인한 미승인 구글 계정이 관리자에게 팀원 승인 요청 전송
+  const handleSendAccessRequest = (e) => {
     e.preventDefault();
-    const normalized = loginEmail.trim().toLowerCase();
-    if (!normalized) {
-      setLoginError('이메일을 입력해 주세요.');
-      return;
-    }
+    if (!currentUser?.email) return;
+    const normalizedEmail = currentUser.email.trim().toLowerCase();
 
-    if (normalized === ADMIN_EMAIL) {
-      setCurrentUser({ email: normalized, role: 'admin', provider: 'email' });
-      setLoginError('');
-      setShowLoginModal(false);
-      setLoginEmail('');
-      return;
-    }
+    setAccessRequests((prev) => {
+      const existingIndex = prev.findIndex((req) => req.email === normalizedEmail);
+      const newReq = {
+        id: existingIndex >= 0 ? prev[existingIndex].id : `req-${Date.now()}`,
+        email: normalizedEmail,
+        note: requestNote.trim() || '팀원 페이지 접근 승인을 요청합니다.',
+        status: 'pending',
+        requestedAt: new Date().toLocaleString('ko-KR')
+      };
 
-    if (approvedMembers.includes(normalized)) {
-      setCurrentUser({ email: normalized, role: 'member', provider: 'email' });
-      setLoginError('');
-      setShowLoginModal(false);
-      setLoginEmail('');
-      return;
-    }
+      if (existingIndex >= 0) {
+        const copy = [...prev];
+        copy[existingIndex] = newReq;
+        return copy;
+      }
+      return [newReq, ...prev];
+    });
 
-    setLoginError('등록되지 않은 계정입니다.');
+    setRequestNote('');
+    setRequestSentMessage('관리자에게 승인 요청이 전송되었습니다. 관리자 승인 후 이용해 주세요.');
+  };
+
+  // 관리자가 승인 요청 수락 -> 승인된 팀원 명단에 추가
+  const handleApproveRequest = (reqItem) => {
+    if (!isAdmin || !reqItem?.email) return;
+    const normalized = reqItem.email.trim().toLowerCase();
+    setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    setAccessRequests((prev) =>
+      prev.map((item) => (item.id === reqItem.id ? { ...item, status: 'approved' } : item))
+    );
+  };
+
+  // 관리자가 승인 요청 거절/삭제
+  const handleRejectRequest = (reqId) => {
+    if (!isAdmin) return;
+    setAccessRequests((prev) => prev.filter((item) => item.id !== reqId));
   };
 
   // 구글 로그인 처리 함수
   const handleGoogleLogin = async () => {
     setLoginError('');
+    setRequestSentMessage('');
 
     if (!firebaseAuthState.enabled || !firebaseAuthState.auth || !firebaseAuthState.provider) {
       setLoginError(
-        'Google 로그인 설정(Firebase 환경 변수)이 아직 연결되지 않았습니다. 이메일로 로그인해 주세요.'
+        'Google 로그인 설정(Firebase 환경 변수)이 아직 연결되지 않았습니다. Firebase 및 Vercel 환경 변수를 확인해 주세요.'
       );
       return;
     }
@@ -354,17 +391,17 @@ export default function App() {
         return;
       }
 
-      if (signedEmail === ADMIN_EMAIL) {
+      if (adminEmails.includes(signedEmail)) {
         setCurrentUser({ email: signedEmail, role: 'admin', provider: 'google' });
         setShowLoginModal(false);
-        setLoginEmail('');
       } else if (approvedMembers.includes(signedEmail)) {
         setCurrentUser({ email: signedEmail, role: 'member', provider: 'google' });
         setShowLoginModal(false);
-        setLoginEmail('');
       } else {
         setCurrentUser({ email: signedEmail, role: 'guest', provider: 'google' });
-        setLoginError('승인되지 않은 구글 계정입니다. 관리자 승인을 요청해 주세요.');
+        setLoginError(
+          '아직 승인되지 않은 구글 계정입니다. 로그인된 상태로 관리자에게 승인을 요청할 수 있습니다.'
+        );
       }
     } catch (err) {
       if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
@@ -392,6 +429,7 @@ export default function App() {
     }
     setCurrentUser(null);
     setIsEditingAbout(false);
+    setRequestSentMessage('');
   };
 
   // 소개 수정 저장
@@ -468,10 +506,33 @@ export default function App() {
     setNewMemberEmail('');
   };
 
+  // 팀원 이메일 삭제 (관리자 전용, 관리자는 유지)
+  const handleRemoveApprovedMember = (emailToRemove) => {
+    if (!isAdmin || adminEmails.includes(emailToRemove)) return;
+    setApprovedMembers((prev) => prev.filter((item) => item !== emailToRemove));
+  };
+
+  // 관리자 이메일 추가 및 팀원 명단 자동 포함 (관리자 전용)
+  const handleAddAdminEmail = (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const normalized = newAdminEmail.trim().toLowerCase();
+    if (!normalized || adminEmails.includes(normalized)) return;
+    setAdminEmails((prev) => [...prev, normalized]);
+    setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    setNewAdminEmail('');
+  };
+
+  // 관리자 이메일 삭제 (관리자 전용, 기본 관리자는 보호)
+  const handleRemoveAdminEmail = (emailToRemove) => {
+    if (!isAdmin || emailToRemove === DEFAULT_ADMIN_EMAIL || adminEmails.length <= 1) return;
+    setAdminEmails((prev) => prev.filter((item) => item !== emailToRemove));
+  };
+
   // 팀원 커뮤니티 새 글 등록
   const handleAddPost = (e) => {
     e.preventDefault();
-    if (!currentUser) return;
+    if (!isApprovedMember) return;
     if (!newPostTitle.trim() || !newPostContent.trim()) return;
 
     setMemberPosts((prev) => [
@@ -487,6 +548,8 @@ export default function App() {
     setNewPostTitle('');
     setNewPostContent('');
   };
+
+  const pendingRequestsCount = accessRequests.filter((r) => r.status === 'pending').length;
 
   return (
     <SafeRenderBoundary>
@@ -1017,9 +1080,9 @@ export default function App() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm cursor-pointer"
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold cursor-pointer"
                   >
-                    입단 원서 제출하기
+                    입단 신청서 제출
                   </button>
                 </form>
               )}
@@ -1027,13 +1090,24 @@ export default function App() {
           )}
 
           {activeTab === 'members' && (
-            <div className="max-w-3xl mx-auto">
-              {!currentUser || currentUser.role === 'guest' ? (
-                <div className="max-w-lg mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm text-center space-y-4">
-                  <Lock className="w-10 h-10 text-slate-700 mx-auto" />
-                  <h2 className="text-xl font-extrabold text-slate-900">팀원 전용 공간</h2>
-                  <p className="text-sm text-slate-500 leading-relaxed">
-                    승인된 팀원용 주간 라이딩 설문 및 커뮤니티 공간입니다. 로그인 후 이용해 주세요.
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-2xl font-extrabold text-slate-900">팀원 전용 페이지</h2>
+                {isAdmin && pendingRequestsCount > 0 && (
+                  <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">
+                    승인 대기 요청 {pendingRequestsCount}건
+                  </span>
+                )}
+              </div>
+
+              {!currentUser ? (
+                <div className="bg-white rounded-3xl p-8 border border-slate-200 text-center space-y-4">
+                  <Lock className="w-10 h-10 text-slate-400 mx-auto" />
+                  <h3 className="text-lg font-extrabold text-slate-900">
+                    Google 로그인이 필요한 공간입니다
+                  </h3>
+                  <p className="text-sm text-slate-500">
+                    팀원 및 관리자 Google 계정으로 로그인해 주세요.
                   </p>
                   <button
                     type="button"
@@ -1041,54 +1115,172 @@ export default function App() {
                       setLoginError('');
                       setShowLoginModal(true);
                     }}
-                    className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold cursor-pointer"
                   >
-                    <LogIn className="w-4 h-4" />
-                    <span>로그인 창 열기</span>
+                    Google 계정으로 로그인
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-6">
-                  <div className="bg-blue-600 text-white rounded-3xl p-6 sm:p-8 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-bold mb-2">
-                        {currentUser.role === 'admin' ? '관리자 권한 접속 중' : '승인 팀원 접속 중'}
-                      </span>
-                      <h2 className="text-xl sm:text-2xl font-extrabold">
-                        매주 정기 라이딩 참석 설문
-                      </h2>
-                      <p className="text-sm text-blue-100 mt-1">
-                        토요일 정규 팩 편성 및 보급 준비를 위해 설문을 제출해 주세요.
-                      </p>
-                    </div>
-                    <a
-                      href="https://forms.google.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-4 py-3 rounded-xl bg-white text-slate-900 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <span>주간 설문 열기</span>
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
+              ) : !isApprovedMember ? (
+                <div className="max-w-xl mx-auto bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-5">
+                  <div className="space-y-1.5">
+                    <span className="inline-block px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold">
+                      미승인 구글 계정 · {currentUser.email}
+                    </span>
+                    <h3 className="text-xl font-extrabold text-slate-900">
+                      아직 팀원 승인이 되지 않았습니다
+                    </h3>
+                    <p className="text-sm text-slate-500 leading-relaxed">
+                      아래에서 관리자에게 팀원 승인 요청을 보내실 수 있습니다.
+                    </p>
                   </div>
 
-                  {/* 팀원 커뮤니티 글쓰기 */}
-                  <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
-                    <h3 className="text-base font-extrabold text-slate-900">팀원 공지 & 번개 게시판</h3>
-                    {isAdmin && (
+                  <form onSubmit={handleSendAccessRequest} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        관리자에게 남길 요청 메모
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={requestNote}
+                        onChange={(e) => setRequestNote(e.target.value)}
+                        placeholder="예: 홍길동입니다. 정기 라이딩 멤버 승인을 요청합니다!"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>관리자에게 승인 요청 보내기</span>
+                    </button>
+                  </form>
+
+                  {requestSentMessage && (
+                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+                      {requestSentMessage}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+                  <h3 className="text-base font-extrabold text-slate-900">팀원 공지 & 번개 게시판</h3>
+
+                  {isAdmin && (
+                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                      {/* 미승인 계정의 승인 요청 목록 */}
+                      <div className="space-y-2">
+                        <p className="text-xs font-extrabold text-slate-800">
+                          팀원 승인 요청함 ({accessRequests.length}건)
+                        </p>
+                        {accessRequests.length === 0 ? (
+                          <p className="text-xs text-slate-400">현재 접수된 승인 요청이 없습니다.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {accessRequests.map((reqItem) => (
+                              <div
+                                key={reqItem.id}
+                                className="p-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-extrabold text-slate-900">
+                                      {reqItem.email}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      {reqItem.requestedAt}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-600">{reqItem.note}</p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {reqItem.status === 'approved' ? (
+                                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                                      승인됨
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveRequest(reqItem)}
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      승인
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectRequest(reqItem.id)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:text-red-600 text-[11px] font-bold text-slate-600 cursor-pointer"
+                                  >
+                                    삭제
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 관리자 계정 추가/삭제 */}
                       <form
-                        onSubmit={handleAddApprovedMember}
-                        className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5"
+                        onSubmit={handleAddAdminEmail}
+                        className="space-y-2 pt-3 border-t border-slate-200"
                       >
                         <p className="text-xs font-extrabold text-slate-800">
-                          승인된 팀원 이메일 관리 (현재 {approvedMembers.length}명)
+                          관리자 구글 계정 관리 (현재 {adminEmails.length}명 · 기본 관리자:{' '}
+                          {DEFAULT_ADMIN_EMAIL})
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="email"
+                            value={newAdminEmail}
+                            onChange={(e) => setNewAdminEmail(e.target.value)}
+                            placeholder="추가할 관리자 구글 이메일 입력"
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            관리자 추가
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {adminEmails.map((email) => (
+                            <span
+                              key={email}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950"
+                            >
+                              <span>{email}</span>
+                              {email !== DEFAULT_ADMIN_EMAIL && adminEmails.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveAdminEmail(email)}
+                                  title="관리자 권한 삭제"
+                                  className="text-amber-700 hover:text-red-600 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      </form>
+
+                      {/* 승인된 팀원 계정 추가/삭제 */}
+                      <form
+                        onSubmit={handleAddApprovedMember}
+                        className="space-y-2 pt-3 border-t border-slate-200"
+                      >
+                        <p className="text-xs font-extrabold text-slate-800">
+                          승인된 팀원 구글 계정 관리 (현재 {approvedMembers.length}명)
                         </p>
                         <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             type="email"
                             value={newMemberEmail}
                             onChange={(e) => setNewMemberEmail(e.target.value)}
-                            placeholder="추가할 팀원 이메일 입력"
+                            placeholder="추가할 팀원 구글 이메일 입력"
                             className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                           />
                           <button
@@ -1102,55 +1294,65 @@ export default function App() {
                           {approvedMembers.map((email) => (
                             <span
                               key={email}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
                             >
-                              {email}
+                              <span>{email}</span>
+                              {!adminEmails.includes(email) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveApprovedMember(email)}
+                                  title="팀원 명단에서 삭제"
+                                  className="text-slate-400 hover:text-red-600 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
                             </span>
                           ))}
                         </div>
                       </form>
-                    )}
-
-                    <form onSubmit={handleAddPost} className="space-y-3">
-                      <input
-                        type="text"
-                        value={newPostTitle}
-                        onChange={(e) => setNewPostTitle(e.target.value)}
-                        placeholder="공지 또는 번개 라이딩 제목"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                      />
-                      <textarea
-                        rows={2}
-                        value={newPostContent}
-                        onChange={(e) => setNewPostContent(e.target.value)}
-                        placeholder="집결 장소, 출발 시간, 코스 정보를 적어주세요."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                      />
-                      <button
-                        type="submit"
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-                      >
-                        게시글 등록
-                      </button>
-                    </form>
-
-                    <div className="space-y-3 pt-2">
-                      {memberPosts.map((post) => (
-                        <div
-                          key={post.id}
-                          className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
-                        >
-                          <div className="flex items-center justify-between text-xs text-slate-400">
-                            <span className="font-bold text-slate-600">{post.author}</span>
-                            <span>{post.date}</span>
-                          </div>
-                          <h4 className="font-extrabold text-slate-900 text-sm">{post.title}</h4>
-                          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                            {post.content}
-                          </p>
-                        </div>
-                      ))}
                     </div>
+                  )}
+
+                  <form onSubmit={handleAddPost} className="space-y-3">
+                    <input
+                      type="text"
+                      value={newPostTitle}
+                      onChange={(e) => setNewPostTitle(e.target.value)}
+                      placeholder="공지 또는 번개 라이딩 제목"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <textarea
+                      rows={2}
+                      value={newPostContent}
+                      onChange={(e) => setNewPostContent(e.target.value)}
+                      placeholder="집결 장소, 출발 시간, 코스 정보를 적어주세요."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      게시글 등록
+                    </button>
+                  </form>
+
+                  <div className="space-y-3 pt-2">
+                    {memberPosts.map((post) => (
+                      <div
+                        key={post.id}
+                        className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-xs text-slate-400">
+                          <span className="font-bold text-slate-600">{post.author}</span>
+                          <span>{post.date}</span>
+                        </div>
+                        <h4 className="font-extrabold text-slate-900 text-sm">{post.title}</h4>
+                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                          {post.content}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1169,68 +1371,50 @@ export default function App() {
               className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-extrabold text-slate-900">로그인</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Google 계정 또는 등록된 이메일로 로그인해 주세요.
-                </p>
+                <div>
+                  <h3 className="text-lg font-extrabold text-slate-900">Google 로그인</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    승인된 팀원 및 관리자 Google 계정으로 로그인해 주세요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
+
               <button
                 type="button"
-                onClick={() => setShowLoginModal(false)}
-                className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+                disabled={isGoogleLoading}
+                onClick={handleGoogleLogin}
+                className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-2xs cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center">
+                  G
+                </span>
+                <span>{isGoogleLoading ? 'Google 로그인 진행 중...' : 'Google 계정으로 로그인'}</span>
               </button>
-            </div>
 
-            <button
-              type="button"
-              disabled={isGoogleLoading}
-              onClick={handleGoogleLogin}
-              className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-2xs cursor-pointer"
-            >
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center">
-                G
-              </span>
-              <span>{isGoogleLoading ? 'Google 로그인 진행 중...' : 'Google 계정으로 로그인'}</span>
-            </button>
-
-            <div className="relative flex items-center justify-center">
-              <div className="border-t border-slate-200 w-full" />
-              <span className="bg-white px-2.5 text-[11px] font-semibold text-slate-400 shrink-0">
-                또는 이메일 로그인
-              </span>
-              <div className="border-t border-slate-200 w-full" />
-            </div>
-
-            <form onSubmit={handleLoginSubmit} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    이메일
-                  </label>
-                  <input
-                    type="email"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="이메일 입력"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                  />
+              {loginError && (
+                <div className="text-xs font-semibold text-red-600 bg-red-50 px-3 py-2.5 rounded-xl space-y-2">
+                  <p>{loginError}</p>
+                  {currentUser?.email && !isApprovedMember && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLoginModal(false);
+                        setActiveTab('members');
+                      }}
+                      className="underline font-extrabold text-blue-700 cursor-pointer"
+                    >
+                      팀원페이지에서 관리자에게 승인 요청 보내기 →
+                    </button>
+                  )}
                 </div>
-
-                {loginError && (
-                  <p className="text-xs font-semibold text-red-600 bg-red-50 px-3 py-2 rounded-xl">
-                    {loginError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm cursor-pointer"
-                >
-                  로그인
-                </button>
-              </form>
+              )}
             </div>
           </div>
         )}
