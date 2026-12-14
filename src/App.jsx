@@ -644,7 +644,7 @@ export default function App() {
   const [recoveryKey, setRecoveryKey] = useState('');
   const [recoveryKeyDraft, setRecoveryKeyDraft] = useState('');
   const [showRecoveryKeyModal, setShowRecoveryKeyModal] = useState(false);
-  const [manualSaveTrigger, setManualSaveTrigger] = useState(0);
+  const [saveRequestSeq, setSaveRequestSeq] = useState(0);
   const isDirtyRef = React.useRef(false);
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -1004,66 +1004,77 @@ export default function App() {
     }
   }, [recoveryKey]);
 
+  // 자동 저장을 제거하고, 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
   useEffect(() => {
-    let localOk = true;
-    let localErrMsg = '';
-    setSaveProgress(15);
-    try {
-      if (isAdmin && recoveryKey) {
-        localStorage.setItem(STORAGE_SAVE_KEY_NAME, recoveryKey);
-      }
-      localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
-      localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
-      localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
-      setSaveProgress(40);
-    } catch (err) {
-      localOk = false;
-      localErrMsg =
-        err?.name === 'QuotaExceededError'
-          ? '브라우저 저장 공간(용량)이 가득 찼습니다. 큰 이미지 용량을 줄여주세요.'
-          : err?.message || '로컬 저장에 실패했습니다.';
-    }
+    if (saveRequestSeq === 0) return;
 
-    if (!firebaseAuthState.enabled || !firebaseAuthState.db) {
-      if (!localOk) {
-        setSaveStatus('error');
-        setSaveProgress(0);
-        setSaveErrorDetail(localErrMsg);
-      } else {
-        setSaveProgress(100);
-        if (manualSaveTrigger > 0) {
+    let cancelled = false;
+    const runExplicitSave = async () => {
+      let localOk = true;
+      let localErrMsg = '';
+      setSaveStatus('saving');
+      setSaveProgress(15);
+      setSaveErrorDetail('');
+
+      try {
+        if (isAdmin && recoveryKey) {
+          localStorage.setItem(STORAGE_SAVE_KEY_NAME, recoveryKey);
+        }
+        localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
+        localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
+        localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
+        setSaveProgress(40);
+      } catch (err) {
+        localOk = false;
+        localErrMsg =
+          err?.name === 'QuotaExceededError'
+            ? '브라우저 저장 공간(용량)이 가득 찼습니다. 큰 이미지 용량을 줄여주세요.'
+            : err?.message || '로컬 저장에 실패했습니다.';
+      }
+
+      if (!firebaseAuthState.enabled || !firebaseAuthState.db) {
+        if (cancelled) return;
+        if (!localOk) {
+          setSaveStatus('error');
+          setSaveProgress(0);
+          setSaveErrorDetail(localErrMsg);
+          showToast(`저장 오류: ${localErrMsg}`);
+        } else {
+          isDirtyRef.current = false;
+          setSaveProgress(100);
           setSaveStatus('saved');
           setSaveErrorDetail('');
           showToast('브라우저에 저장되었습니다. (100%)');
         }
+        return;
       }
-      return;
-    }
 
-    if (!isFirestoreReady) {
-      setSaveProgress(50);
-      return;
-    }
-
-    if (!isApprovedMember) {
-      if (!localOk) {
-        setSaveStatus('error');
-        setSaveProgress(0);
-        setSaveErrorDetail(localErrMsg);
-      } else if (manualSaveTrigger > 0) {
+      if (!isFirestoreReady) {
+        if (cancelled) return;
         setSaveStatus('error');
         setSaveProgress(40);
-        setSaveErrorDetail('승인된 팀원 또는 관리자 계정으로 로그인해야 클라우드 저장이 가능합니다.');
-        showToast('승인된 계정으로 로그인 후 저장해 주세요.');
+        setSaveErrorDetail('저장소 연결이 아직 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+        showToast('저장소가 아직 준비되지 않았습니다.');
+        return;
       }
-      return;
-    }
 
-    let cancelled = false;
-    const syncRemote = async () => {
-      setSaveStatus('saving');
+      if (!isApprovedMember) {
+        if (cancelled) return;
+        if (!localOk) {
+          setSaveStatus('error');
+          setSaveProgress(0);
+          setSaveErrorDetail(localErrMsg);
+          showToast(`저장 오류: ${localErrMsg}`);
+        } else {
+          setSaveStatus('error');
+          setSaveProgress(40);
+          setSaveErrorDetail('승인된 팀원 또는 관리자 계정으로 로그인해야 클라우드 저장이 가능합니다.');
+          showToast('승인된 계정으로 로그인 후 저장해 주세요.');
+        }
+        return;
+      }
+
       setSaveProgress(70);
-      setSaveErrorDetail('');
 
       const stallTimer = setTimeout(() => {
         if (cancelled) return;
@@ -1103,50 +1114,32 @@ export default function App() {
         setSaveProgress(100);
         setSaveStatus(localOk ? 'saved' : 'error');
         setSaveErrorDetail(localOk ? '' : localErrMsg);
-        if (manualSaveTrigger > 0) {
-          showToast(
-            localOk
-              ? '저장 완료되었습니다. (100%)'
-              : '클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.'
-          );
-        }
+        showToast(
+          localOk
+            ? '저장 완료되었습니다. (100%)'
+            : '클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.'
+        );
       } catch (err) {
         clearTimeout(stallTimer);
         if (cancelled) return;
         const msg =
-          err?.code === 'permission-denied'
+          err?.code === 'resource-exhausted'
+            ? 'Firebase 무료 일일 사용량 한도(Quota exceeded)를 초과했습니다.'
+            : err?.code === 'permission-denied'
             ? 'Firestore 쓰기 권한이 없습니다. Firebase 규칙 또는 로그인 계정을 확인해 주세요.'
             : err?.message || '클라우드 저장 중 오류가 발생했습니다.';
         setSaveStatus('error');
         setSaveProgress(40);
         setSaveErrorDetail(msg);
-        if (manualSaveTrigger > 0) {
-          showToast(`저장 오류: ${msg}`);
-        }
+        showToast(`저장 오류: ${msg}`);
       }
     };
 
-    syncRemote();
+    runExplicitSave();
     return () => {
       cancelled = true;
     };
-  }, [
-    isAdmin,
-    recoveryKey,
-    teamData,
-    adminEmails,
-    approvedMembers,
-    memberNicknames,
-    roleTitles,
-    memberTitleMap,
-    accessRequests,
-    memberPosts,
-    firebaseAuthState.enabled,
-    firebaseAuthState.db,
-    isFirestoreReady,
-    isApprovedMember,
-    manualSaveTrigger
-  ]);
+  }, [saveRequestSeq]);
 
   const markEdited = () => {
     isDirtyRef.current = true;
@@ -1181,7 +1174,7 @@ export default function App() {
 
   const handleManualSave = () => {
     markEdited();
-    setManualSaveTrigger((n) => n + 1);
+    setSaveRequestSeq((n) => n + 1);
   };
 
   useEffect(() => {
