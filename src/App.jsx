@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bike,
   Trophy,
@@ -20,6 +20,15 @@ import {
   Trash2,
   Save
 } from 'lucide-react';
+import { initializeApp, getApps } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  onAuthStateChanged
+} from 'firebase/auth';
 
 // 관리자 및 팀 기본 샘플 데이터 (추후 관리자/연동 기능 확장 가능)
 const ADMIN_EMAIL = 'admin@team.com';
@@ -122,6 +131,34 @@ const INITIAL_TEAM_DATA = {
   ]
 };
 
+// 환경 변수에서 Firebase 설정 읽기 (없으면 null 반환)
+const getFirebaseEnvConfig = () => {
+  try {
+    const viteEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+    const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
+
+    const config = {
+      apiKey: viteEnv.VITE_FIREBASE_API_KEY || procEnv.REACT_APP_FIREBASE_API_KEY || '',
+      authDomain: viteEnv.VITE_FIREBASE_AUTH_DOMAIN || procEnv.REACT_APP_FIREBASE_AUTH_DOMAIN || '',
+      projectId: viteEnv.VITE_FIREBASE_PROJECT_ID || procEnv.REACT_APP_FIREBASE_PROJECT_ID || '',
+      storageBucket:
+        viteEnv.VITE_FIREBASE_STORAGE_BUCKET || procEnv.REACT_APP_FIREBASE_STORAGE_BUCKET || '',
+      messagingSenderId:
+        viteEnv.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+        procEnv.REACT_APP_FIREBASE_MESSAGING_SENDER_ID ||
+        '',
+      appId: viteEnv.VITE_FIREBASE_APP_ID || procEnv.REACT_APP_FIREBASE_APP_ID || ''
+    };
+
+    if (config.apiKey && config.authDomain && config.projectId) {
+      return config;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 // 렌더링 중 예기치 않은 예외가 발생해도 흰 화면 대신 안내를 보여주는 ErrorBoundary
 class SafeRenderBoundary extends React.Component {
   constructor(props) {
@@ -160,8 +197,16 @@ export default function App() {
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [joinSubmitted, setJoinSubmitted] = useState(false);
 
+  // Firebase Auth 연동 상태
+  const [firebaseAuthState, setFirebaseAuthState] = useState({
+    enabled: false,
+    auth: null,
+    provider: null
+  });
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+
   // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
-  const [currentUser, setCurrentUser] = useState(null); // { email, role: 'member' | 'admin' }
+  const [currentUser, setCurrentUser] = useState(null); // { email, role: 'member' | 'admin', provider?: 'google' | 'email' }
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -219,6 +264,40 @@ export default function App() {
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
+  // Firebase Auth 초기화 및 로그인 상태 구독
+  useEffect(() => {
+    const config = getFirebaseEnvConfig();
+    if (!config) return;
+
+    try {
+      const app = getApps().length > 0 ? getApps()[0] : initializeApp(config);
+      const auth = getAuth(app);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      setFirebaseAuthState({ enabled: true, auth, provider });
+
+      const unsubscribe = onAuthStateChanged(auth, (user) => {
+        if (!user?.email) {
+          setCurrentUser((prev) => (prev?.provider === 'google' ? null : prev));
+          return;
+        }
+        const normalized = user.email.trim().toLowerCase();
+        if (normalized === ADMIN_EMAIL) {
+          setCurrentUser({ email: normalized, role: 'admin', provider: 'google' });
+        } else if (approvedMembers.includes(normalized)) {
+          setCurrentUser({ email: normalized, role: 'member', provider: 'google' });
+        } else {
+          setCurrentUser({ email: normalized, role: 'guest', provider: 'google' });
+        }
+      });
+
+      return () => unsubscribe();
+    } catch {
+      // 환경 설정 오류 시 기본 이메일 로그인으로 동작
+    }
+  }, [approvedMembers]);
+
   const handleJoinSubmit = (e) => {
     e.preventDefault();
     if (!joinForm.name.trim() || !joinForm.email.trim()) return;
@@ -226,7 +305,7 @@ export default function App() {
     setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
   };
 
-  // 로그인 처리 함수 (관리자 admin@team.com 또는 승인된 팀원 이메일 지원)
+  // 이메일 로그인 처리 함수
   const handleLoginSubmit = (e) => {
     e.preventDefault();
     const normalized = loginEmail.trim().toLowerCase();
@@ -236,7 +315,7 @@ export default function App() {
     }
 
     if (normalized === ADMIN_EMAIL) {
-      setCurrentUser({ email: normalized, role: 'admin' });
+      setCurrentUser({ email: normalized, role: 'admin', provider: 'email' });
       setLoginError('');
       setShowLoginModal(false);
       setLoginEmail('');
@@ -244,7 +323,7 @@ export default function App() {
     }
 
     if (approvedMembers.includes(normalized)) {
-      setCurrentUser({ email: normalized, role: 'member' });
+      setCurrentUser({ email: normalized, role: 'member', provider: 'email' });
       setLoginError('');
       setShowLoginModal(false);
       setLoginEmail('');
@@ -254,16 +333,63 @@ export default function App() {
     setLoginError('등록되지 않은 계정입니다.');
   };
 
-  // 빠른 데모 로그인 핸들러
-  const handleQuickDemoLogin = (email, role) => {
-    setCurrentUser({ email, role });
+  // 구글 로그인 처리 함수
+  const handleGoogleLogin = async () => {
     setLoginError('');
-    setShowLoginModal(false);
-    setLoginEmail('');
+
+    if (!firebaseAuthState.enabled || !firebaseAuthState.auth || !firebaseAuthState.provider) {
+      setLoginError(
+        'Google 로그인 설정(Firebase 환경 변수)이 아직 연결되지 않았습니다. 이메일로 로그인해 주세요.'
+      );
+      return;
+    }
+
+    setIsGoogleLoading(true);
+    try {
+      const result = await signInWithPopup(firebaseAuthState.auth, firebaseAuthState.provider);
+      const signedEmail = (result?.user?.email || '').trim().toLowerCase();
+
+      if (!signedEmail) {
+        setLoginError('구글 계정 이메일 정보를 가져오지 못했습니다.');
+        return;
+      }
+
+      if (signedEmail === ADMIN_EMAIL) {
+        setCurrentUser({ email: signedEmail, role: 'admin', provider: 'google' });
+        setShowLoginModal(false);
+        setLoginEmail('');
+      } else if (approvedMembers.includes(signedEmail)) {
+        setCurrentUser({ email: signedEmail, role: 'member', provider: 'google' });
+        setShowLoginModal(false);
+        setLoginEmail('');
+      } else {
+        setCurrentUser({ email: signedEmail, role: 'guest', provider: 'google' });
+        setLoginError('승인되지 않은 구글 계정입니다. 관리자 승인을 요청해 주세요.');
+      }
+    } catch (err) {
+      if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
+        try {
+          await signInWithRedirect(firebaseAuthState.auth, firebaseAuthState.provider);
+        } catch {
+          setLoginError('구글 로그인 창을 열 수 없습니다. 팝업 차단을 해제해 주세요.');
+        }
+      } else if (err?.code !== 'auth/popup-closed-by-user') {
+        setLoginError('구글 로그인 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
   };
 
   // 로그아웃 처리
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (firebaseAuthState.enabled && firebaseAuthState.auth && currentUser?.provider === 'google') {
+      try {
+        await signOut(firebaseAuthState.auth);
+      } catch {
+        // 로그아웃 예외 무시
+      }
+    }
     setCurrentUser(null);
     setIsEditingAbout(false);
   };
@@ -415,7 +541,12 @@ export default function App() {
                   <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>
-                      {currentUser.role === 'admin' ? '관리자' : '팀원'} · {currentUser.email}
+                      {currentUser.role === 'admin'
+                        ? '관리자'
+                        : currentUser.role === 'member'
+                        ? '팀원'
+                        : '미승인 계정'}{' '}
+                      · {currentUser.email}
                     </span>
                   </span>
                   <button
@@ -897,7 +1028,7 @@ export default function App() {
 
           {activeTab === 'members' && (
             <div className="max-w-3xl mx-auto">
-              {!currentUser ? (
+              {!currentUser || currentUser.role === 'guest' ? (
                 <div className="max-w-lg mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm text-center space-y-4">
                   <Lock className="w-10 h-10 text-slate-700 mx-auto" />
                   <h2 className="text-xl font-extrabold text-slate-900">팀원 전용 공간</h2>
@@ -1038,22 +1169,42 @@ export default function App() {
               className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">로그인</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    등록된 이메일로 로그인해 주세요.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowLoginModal(false)}
-                  className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">로그인</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Google 계정 또는 등록된 이메일로 로그인해 주세요.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowLoginModal(false)}
+                className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-              <form onSubmit={handleLoginSubmit} className="space-y-3">
+            <button
+              type="button"
+              disabled={isGoogleLoading}
+              onClick={handleGoogleLogin}
+              className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-2xs cursor-pointer"
+            >
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center">
+                G
+              </span>
+              <span>{isGoogleLoading ? 'Google 로그인 진행 중...' : 'Google 계정으로 로그인'}</span>
+            </button>
+
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-slate-200 w-full" />
+              <span className="bg-white px-2.5 text-[11px] font-semibold text-slate-400 shrink-0">
+                또는 이메일 로그인
+              </span>
+              <div className="border-t border-slate-200 w-full" />
+            </div>
+
+            <form onSubmit={handleLoginSubmit} className="space-y-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     이메일
