@@ -69,9 +69,9 @@ const COLOR_PRESETS = [
 ];
 
 const INITIAL_TEAM_DATA = {
-  teamName: 'TEAM VELO SEOUL',
+  teamName: 'team kotmily',
   subName: '로드 사이클링 & 투어 클럽',
-  logoText: 'VELO',
+  logoText: 'TK',
   logoImage: '',
   heroTitle: '바람을 가르는 완벽한 펠로톤',
   heroSubtitle:
@@ -91,7 +91,7 @@ const INITIAL_TEAM_DATA = {
   introBadge: 'ABOUT OUR TEAM',
   introTitle: '우리가 함께 달리는 이유',
   introText:
-    'TEAM VELO SEOUL은 기록 경쟁을 넘어 안전한 팩 라이딩 문화와 서로를 끌어주는 팀워크를 최우선으로 합니다. 초급 로드 입문자부터 대회 포디움을 노리는 상급자까지 레벨별 그룹 라이딩을 체계적으로 운영하고 있습니다.',
+    'team kotmily은 기록 경쟁을 넘어 안전한 팩 라이딩 문화와 서로를 끌어주는 팀워크를 최우선으로 합니다. 초급 로드 입문자부터 대회 포디움을 노리는 상급자까지 레벨별 그룹 라이딩을 체계적으로 운영하고 있습니다.',
   primaryColor: '#2563eb',
   accentColor: '#f59e0b',
   heroAlign: 'center',
@@ -174,7 +174,7 @@ const INITIAL_TEAM_DATA = {
       id: 'sp-2',
       name: 'VELO CARE WORKSHOP',
       tier: '공식 미캐닉 파트너',
-      description: '프리미엄 로드바이크 정비샵. 대회 전 구동계 점검 및 할인 혜택 제공.',
+      description: '프리미엄 로드바이크 정비샵. 대회 전 무상 구동계 점검 및 할인 혜택 제공.',
       url: 'https://example.com'
     },
     {
@@ -627,19 +627,56 @@ export default function App() {
   });
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isFirestoreReady, setIsFirestoreReady] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('local'); // 'local' | 'saving' | 'saved' | 'error'
 
   // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
   const [currentUser, setCurrentUser] = useState(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginError, setLoginError] = useState('');
-  const [adminEmails, setAdminEmails] = useState([DEFAULT_ADMIN_EMAIL]);
-  const [approvedMembers, setApprovedMembers] = useState([
-    DEFAULT_ADMIN_EMAIL,
-    MEMBER_DEMO_EMAIL
-  ]);
-  const [memberNicknames, setMemberNicknames] = useState({
-    [DEFAULT_ADMIN_EMAIL]: '팀장 은범',
-    [MEMBER_DEMO_EMAIL]: '라이더 멤버'
+  const [adminEmails, setAdminEmails] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_admin_emails_v1');
+      if (!saved) return [DEFAULT_ADMIN_EMAIL];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) && parsed.length > 0
+        ? Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...parsed]))
+        : [DEFAULT_ADMIN_EMAIL];
+    } catch {
+      return [DEFAULT_ADMIN_EMAIL];
+    }
+  });
+  const [approvedMembers, setApprovedMembers] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_approved_members_v1');
+      if (!saved) return [DEFAULT_ADMIN_EMAIL, MEMBER_DEMO_EMAIL];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) && parsed.length > 0
+        ? Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...parsed]))
+        : [DEFAULT_ADMIN_EMAIL, MEMBER_DEMO_EMAIL];
+    } catch {
+      return [DEFAULT_ADMIN_EMAIL, MEMBER_DEMO_EMAIL];
+    }
+  });
+  const [memberNicknames, setMemberNicknames] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_nicknames_v1');
+      if (!saved) {
+        return {
+          [DEFAULT_ADMIN_EMAIL]: '팀장 은범',
+          [MEMBER_DEMO_EMAIL]: '라이더 멤버'
+        };
+      }
+      return {
+        [DEFAULT_ADMIN_EMAIL]: '팀장 은범',
+        [MEMBER_DEMO_EMAIL]: '라이더 멤버',
+        ...JSON.parse(saved)
+      };
+    } catch {
+      return {
+        [DEFAULT_ADMIN_EMAIL]: '팀장 은범',
+        [MEMBER_DEMO_EMAIL]: '라이더 멤버'
+      };
+    }
   });
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [newMemberNickname, setNewMemberNickname] = useState('');
@@ -675,20 +712,45 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
 
   // 승인 요청 목록 & 요청 메시지 상태
-  const [accessRequests, setAccessRequests] = useState([]);
+  const [accessRequests, setAccessRequests] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_access_requests_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [requestNote, setRequestNote] = useState('');
   const [requestSentMessage, setRequestSentMessage] = useState('');
 
-  const [memberPosts, setMemberPosts] = useState([
-    {
-      id: 'post-1',
-      author: '팀장 은범',
-      authorEmail: DEFAULT_ADMIN_EMAIL,
-      title: '이번 주 토요일 정기 라이딩 집결 공지',
-      content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
-      date: '오늘'
+  const [memberPosts, setMemberPosts] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_member_posts_v1');
+      return saved
+        ? JSON.parse(saved)
+        : [
+            {
+              id: 'post-1',
+              author: '팀장 은범',
+              authorEmail: DEFAULT_ADMIN_EMAIL,
+              title: '이번 주 토요일 정기 라이딩 집결 공지',
+              content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
+              date: '오늘'
+            }
+          ];
+    } catch {
+      return [
+        {
+          id: 'post-1',
+          author: '팀장 은범',
+          authorEmail: DEFAULT_ADMIN_EMAIL,
+          title: '이번 주 토요일 정기 라이딩 집결 공지',
+          content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
+          date: '오늘'
+        }
+      ];
     }
-  ]);
+  });
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
 
@@ -752,6 +814,14 @@ export default function App() {
   const [showStartupPopupModal, setShowStartupPopupModal] = useState(false);
   const [showStartupPopupConfigModal, setShowStartupPopupConfigModal] = useState(false);
   const [startupPopupDraft, setStartupPopupDraft] = useState(INITIAL_TEAM_DATA.startupPopup);
+
+  // 브라우저 탭 제목도 사이트 이름과 동기화
+  useEffect(() => {
+    const nextTitle = (teamData.teamName || '').trim() || 'team kotmily';
+    if (typeof document !== 'undefined') {
+      document.title = nextTitle;
+    }
+  }, [teamData.teamName]);
 
   const isAdmin = currentUser?.role === 'admin';
   const currentRoleKey = currentUser?.email
@@ -958,21 +1028,31 @@ export default function App() {
     }
   }, [adminEmails, approvedMembers]);
 
-  // 로컬 저장 및 Firestore 동기화
+  // 로컬 저장 및 Firestore 동기화 (관리자 변경사항은 즉시 localStorage 저장 + Firestore 반영)
   useEffect(() => {
     try {
       localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
+      localStorage.setItem('team_velo_admin_emails_v1', JSON.stringify(adminEmails));
+      localStorage.setItem('team_velo_approved_members_v1', JSON.stringify(approvedMembers));
+      localStorage.setItem('team_velo_nicknames_v1', JSON.stringify(memberNicknames));
       localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
       localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
+      localStorage.setItem('team_velo_access_requests_v1', JSON.stringify(accessRequests));
+      localStorage.setItem('team_velo_member_posts_v1', JSON.stringify(memberPosts));
+      if (!firebaseAuthState.enabled) {
+        setSaveStatus('saved');
+      }
     } catch {
-      // 저장 용량 초과 무시
+      setSaveStatus('error');
     }
 
     if (!firebaseAuthState.enabled || !firebaseAuthState.db || !isFirestoreReady || !isApprovedMember) {
       return;
     }
 
+    let cancelled = false;
     const syncRemote = async () => {
+      setSaveStatus('saving');
       try {
         const docRef = doc(firebaseAuthState.db, 'team_velo_public', 'main_state');
         await setDoc(
@@ -985,16 +1065,25 @@ export default function App() {
             roleTitles,
             memberTitleMap,
             accessRequests,
-            memberPosts
+            memberPosts,
+            updatedAt: Date.now()
           },
           { merge: true }
         );
+        if (!cancelled) {
+          setSaveStatus('saved');
+        }
       } catch {
-        // 원격 동기화 실패 시 로컬 상태 유지
+        if (!cancelled) {
+          setSaveStatus('error');
+        }
       }
     };
 
     syncRemote();
+    return () => {
+      cancelled = true;
+    };
   }, [
     teamData,
     adminEmails,
@@ -1023,6 +1112,54 @@ export default function App() {
 
   const updateField = (field, value) => {
     setTeamData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  // 관리자 수동 저장 버튼 (로컬 저장 갱신 + Firestore 즉시 동기화)
+  const handleManualSave = async () => {
+    try {
+      localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
+      localStorage.setItem('team_velo_admin_emails_v1', JSON.stringify(adminEmails));
+      localStorage.setItem('team_velo_approved_members_v1', JSON.stringify(approvedMembers));
+      localStorage.setItem('team_velo_nicknames_v1', JSON.stringify(memberNicknames));
+      localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
+      localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
+    } catch {
+      setSaveStatus('error');
+      showToast('브라우저 저장소 공간이 부족해 일부 데이터 저장에 실패했습니다.');
+      return;
+    }
+
+    if (firebaseAuthState.enabled && firebaseAuthState.db && isApprovedMember) {
+      setSaveStatus('saving');
+      try {
+        const docRef = doc(firebaseAuthState.db, 'team_velo_public', 'main_state');
+        await setDoc(
+          docRef,
+          {
+            teamData,
+            adminEmails,
+            approvedMembers,
+            memberNicknames,
+            roleTitles,
+            memberTitleMap,
+            accessRequests,
+            memberPosts,
+            updatedAt: Date.now()
+          },
+          { merge: true }
+        );
+        setSaveStatus('saved');
+        showToast('변경 내용이 서버(Firestore)와 브라우저에 저장되었습니다.');
+        return;
+      } catch {
+        setSaveStatus('error');
+        showToast('서버 저장 중 오류가 발생했습니다. Firestore 보안 규칙을 확인해 주세요.');
+        return;
+      }
+    }
+
+    setSaveStatus('saved');
+    showToast('변경 내용이 이 브라우저에 저장되었습니다.');
   };
 
   const openImageEditor = ({ title, value, maxDimension = 1200, allowClear = false, onSave, onClear }) => {
@@ -2028,6 +2165,21 @@ export default function App() {
                 <>
                   <button
                     type="button"
+                    onClick={handleManualSave}
+                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
+                    title="변경사항 저장"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>
+                      {saveStatus === 'saving'
+                        ? '저장중...'
+                        : firebaseAuthState.enabled
+                        ? '서버저장'
+                        : '저장됨'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setInlineEditEnabled((prev) => !prev)}
                     className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                       inlineEditEnabled
@@ -2838,16 +2990,34 @@ export default function App() {
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">관리자 비주얼 에디터</h3>
-                  <p className="text-[11px] text-slate-400">색상·배치·호칭·팝업·팀원 관리</p>
+                  <p className="text-[11px] text-slate-400">
+                    {saveStatus === 'saving'
+                      ? '서버에 저장 중...'
+                      : saveStatus === 'error'
+                      ? '저장 오류 발생 (저장 버튼으로 재시도)'
+                      : firebaseAuthState.enabled
+                      ? '자동 저장됨 · Firestore 연동 중'
+                      : '자동 저장됨 · 이 기기 저장 중'}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetAllData}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>초기화</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleManualSave}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>저장</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetAllData}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>초기화</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
