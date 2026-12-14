@@ -50,6 +50,9 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
+const APP_VERSION = 'v1.4.0';
+const DEFAULT_TEAM_LEADER = '팀장 은범';
+const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 
 // 관리자 전용 랜덤 복구 키 생성 헬퍼
 const generateRandomRecoveryKey = () => {
@@ -187,6 +190,12 @@ const INITIAL_TEAM_DATA = {
     title: '토요 정기라이딩 (남산-북악-팔당) 참석 설문',
     deadline: '매주 목요일 22:00 마감',
     url: 'https://forms.google.com'
+  },
+  footerInfo: {
+    version: APP_VERSION,
+    leader: DEFAULT_TEAM_LEADER,
+    instagramLabel: 'Instagram (@team._.kotmilyy)',
+    instagramUrl: DEFAULT_INSTAGRAM_URL
   },
   startupPopup: {
     enabled: false,
@@ -713,6 +722,10 @@ export default function App() {
         weeklySurvey: {
           ...INITIAL_TEAM_DATA.weeklySurvey,
           ...(parsed.weeklySurvey || {})
+        },
+        footerInfo: {
+          ...INITIAL_TEAM_DATA.footerInfo,
+          ...(parsed.footerInfo || {})
         }
       };
     } catch {
@@ -2950,6 +2963,74 @@ export default function App() {
             </aside>
           )}
         </div>
+
+        {/* 최하단 버전·팀장·인스타 푸터 */}
+        <footer className="bg-white border-t border-slate-200 mt-auto">
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+              <span className="font-extrabold text-slate-900">
+                <EditableText
+                  value={teamData.teamName}
+                  canEdit={canInlineEdit}
+                  onSave={(val) => updateField('teamName', val)}
+                />
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="px-2 py-0.5 rounded-md bg-slate-100 font-bold text-slate-700">
+                버전{' '}
+                <EditableText
+                  value={teamData.footerInfo?.version || APP_VERSION}
+                  canEdit={canInlineEdit}
+                  onSave={(val) =>
+                    setTeamData((prev) => ({
+                      ...prev,
+                      footerInfo: { ...prev.footerInfo, version: val }
+                    }))
+                  }
+                />
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                팀장:{' '}
+                <strong className="text-slate-800">
+                  <EditableText
+                    value={teamData.footerInfo?.leader || DEFAULT_TEAM_LEADER}
+                    canEdit={canInlineEdit}
+                    onSave={(val) =>
+                      setTeamData((prev) => ({
+                        ...prev,
+                        footerInfo: { ...prev.footerInfo, leader: val }
+                      }))
+                    }
+                  />
+                </strong>
+              </span>
+            </div>
+
+            <EditableLink
+              href={teamData.footerInfo?.instagramUrl || DEFAULT_INSTAGRAM_URL}
+              label={teamData.footerInfo?.instagramLabel || 'Instagram (@team._.kotmilyy)'}
+              canEdit={canInlineEdit}
+              onLabelSave={(nextLabel) =>
+                setTeamData((prev) => ({
+                  ...prev,
+                  footerInfo: { ...prev.footerInfo, instagramLabel: nextLabel }
+                }))
+              }
+              onSave={(nextUrl) =>
+                setTeamData((prev) => ({
+                  ...prev,
+                  footerInfo: { ...prev.footerInfo, instagramUrl: nextUrl }
+                }))
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold transition"
+            >
+              <Camera className="w-3.5 h-3.5 text-pink-600" />
+              <span>{teamData.footerInfo?.instagramLabel || 'Instagram (@team._.kotmilyy)'}</span>
+              <ExternalLink className="w-3 h-3 text-slate-500" />
+            </EditableLink>
+          </div>
+        </footer>
 
         {/* 갤러리 사진 확대 라이트박스 모달 */}
         {selectedPhoto && (
