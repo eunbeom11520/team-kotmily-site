@@ -54,8 +54,25 @@ const DEFAULT_ROLE_TITLES = {
 };
 const PHOTOS_PER_PAGE = 20;
 const APP_VERSION = 'v1.4.0';
-const DEFAULT_TEAM_LEADER = '팀장 은범';
+const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
+
+// 첨부된 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
+function KotmilyBrandMark({ className = 'w-10 h-10 rounded-xl' }) {
+  return (
+    <span
+      className={`${className} inline-flex items-center justify-center bg-[#13193b] border border-[#13193b] shadow-xs overflow-hidden shrink-0`}
+      aria-label="team kotmily logo"
+    >
+      <svg viewBox="0 0 100 100" className="w-[82%] h-[82%]" role="img" aria-hidden="true">
+        <path
+          d="M16 74 C15 52, 20 24, 28 24 C34 24, 44 41, 50 41 C56 41, 66 24, 72 24 C80 24, 85 52, 84 74 C82 77, 79 75, 78 68 C76 54, 72 45, 67 45 C61 45, 56 56, 50 56 C44 56, 39 45, 33 45 C28 45, 24 54, 22 68 C21 75, 18 77, 16 74 Z"
+          fill="#e2ad17"
+        />
+      </svg>
+    </span>
+  );
+}
 
 const SECTION_LABELS = {
   hero: '메인 히어로 배너',
@@ -656,7 +673,7 @@ export default function App() {
     MEMBER_DEMO_EMAIL
   ]);
   const [memberNicknames, setMemberNicknames] = useState({
-    [DEFAULT_ADMIN_EMAIL]: '팀장 은범',
+    [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
     [MEMBER_DEMO_EMAIL]: '라이더 멤버'
   });
   const [nicknameDraft, setNicknameDraft] = useState('');
@@ -2091,12 +2108,7 @@ export default function App() {
                   className="w-10 h-10 rounded-xl object-cover border border-slate-200 shadow-xs"
                 />
               ) : (
-                <span
-                  className="w-10 h-10 rounded-xl text-white font-black text-sm flex items-center justify-center shadow-xs"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  {teamData.logoText}
-                </span>
+                <KotmilyBrandMark className="w-10 h-10 rounded-xl" />
               )}
               <div>
                 <div className="font-extrabold text-base sm:text-lg text-slate-900 leading-none">
