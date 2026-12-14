@@ -51,6 +51,8 @@ import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 // 기본 관리자 및 팀 샘플 데이터
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
+const DEFAULT_SAVE_KEY = 'KOTMILY-TEAM-KEY';
+const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
 const DEFAULT_ROLE_TITLES = {
   leader: '팀장',
   executive: '임원',
@@ -627,6 +629,20 @@ export default function App() {
   });
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isFirestoreReady, setIsFirestoreReady] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveErrorDetail, setSaveErrorDetail] = useState('');
+  const [saveKey, setSaveKey] = useState(() => {
+    try {
+      const savedKey = localStorage.getItem(STORAGE_SAVE_KEY_NAME);
+      return (savedKey || '').trim().toUpperCase() || DEFAULT_SAVE_KEY;
+    } catch {
+      return DEFAULT_SAVE_KEY;
+    }
+  });
+  const [saveKeyDraft, setSaveKeyDraft] = useState(saveKey);
+  const [showSaveKeyModal, setShowSaveKeyModal] = useState(false);
+  const [manualSaveTrigger, setManualSaveTrigger] = useState(0);
+  const isDirtyRef = React.useRef(false);
 
   // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
   const [currentUser, setCurrentUser] = useState(null);
@@ -866,7 +882,7 @@ export default function App() {
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
-  // Firebase Auth & Firestore 초기화 및 실시간 구독
+  // Firebase Auth & Firestore 초기화 및 실시간 구독 (저장키 기반 문서 분리)
   useEffect(() => {
     const config = getFirebaseEnvConfig();
     if (!config) return;
@@ -879,12 +895,17 @@ export default function App() {
       provider.setCustomParameters({ prompt: 'select_account' });
 
       setFirebaseAuthState({ enabled: true, auth, db, provider });
+      setIsFirestoreReady(false);
 
-      const docRef = doc(db, 'team_velo_public', 'main_state');
+      const safeKey = (saveKey || DEFAULT_SAVE_KEY)
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '_');
+      const docRef = doc(db, 'team_velo_public', `state_${safeKey || DEFAULT_SAVE_KEY}`);
       const unsubDoc = onSnapshot(
         docRef,
         (snap) => {
-          if (snap.exists()) {
+          if (snap.exists() && !isDirtyRef.current) {
             const data = snap.data();
             if (data.teamData) {
               setTeamData((prev) => ({ ...prev, ...data.teamData }));
@@ -914,9 +935,12 @@ export default function App() {
             }
           }
           setIsFirestoreReady(true);
+          setSaveErrorDetail('');
         },
-        () => {
+        (err) => {
           setIsFirestoreReady(true);
+          setSaveStatus('error');
+          setSaveErrorDetail(err?.message || '실시간 저장소 연결을 확인해 주세요.');
         }
       );
 
@@ -961,31 +985,70 @@ export default function App() {
         unsubDoc();
         unsubAuth();
       };
-    } catch {
-      // 환경 설정 오류 시 로컬 동작 유지
+    } catch (err) {
+      setSaveStatus('error');
+      setSaveErrorDetail(err?.message || 'Firebase 초기화 오류');
     }
-  }, [adminEmails, approvedMembers]);
+  }, [saveKey, adminEmails, approvedMembers]);
 
-  // 로컬 저장 및 Firestore 동기화
+  // 로컬 저장 및 Firestore 동기화 (오류 포착 및 상태 표시)
   useEffect(() => {
+    let localOk = true;
+    let localErrMsg = '';
     try {
+      localStorage.setItem(STORAGE_SAVE_KEY_NAME, saveKey);
       localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
       localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
       localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
-    } catch {
-      // 저장 용량 초과 무시
+    } catch (err) {
+      localOk = false;
+      localErrMsg =
+        err?.name === 'QuotaExceededError'
+          ? '브라우저 저장 공간(용량)이 가득 찼습니다. 큰 이미지 용량을 줄여주세요.'
+          : err?.message || '로컬 저장에 실패했습니다.';
     }
 
-    if (!firebaseAuthState.enabled || !firebaseAuthState.db || !isFirestoreReady || !isApprovedMember) {
+    if (!firebaseAuthState.enabled || !firebaseAuthState.db) {
+      if (!localOk) {
+        setSaveStatus('error');
+        setSaveErrorDetail(localErrMsg);
+      } else if (manualSaveTrigger > 0) {
+        setSaveStatus('saved');
+        setSaveErrorDetail('');
+        showToast(`저장키 [${saveKey}] 기준으로 브라우저에 저장되었습니다.`);
+      }
       return;
     }
 
+    if (!isFirestoreReady) return;
+
+    if (!isApprovedMember) {
+      if (!localOk) {
+        setSaveStatus('error');
+        setSaveErrorDetail(localErrMsg);
+      } else if (manualSaveTrigger > 0) {
+        setSaveStatus('error');
+        setSaveErrorDetail('승인된 팀원 또는 관리자 계정으로 로그인해야 클라우드 저장이 가능합니다.');
+        showToast('승인된 계정으로 로그인 후 저장해 주세요.');
+      }
+      return;
+    }
+
+    let cancelled = false;
     const syncRemote = async () => {
+      setSaveStatus('saving');
+      setSaveErrorDetail('');
       try {
-        const docRef = doc(firebaseAuthState.db, 'team_velo_public', 'main_state');
+        const safeKey = (saveKey || DEFAULT_SAVE_KEY)
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '_');
+        const docRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${safeKey || DEFAULT_SAVE_KEY}`);
         await setDoc(
           docRef,
           {
+            saveKey: safeKey || DEFAULT_SAVE_KEY,
+            updatedAt: new Date().toISOString(),
             teamData,
             adminEmails,
             approvedMembers,
@@ -997,13 +1060,37 @@ export default function App() {
           },
           { merge: true }
         );
-      } catch {
-        // 원격 동기화 실패 시 로컬 상태 유지
+        if (cancelled) return;
+        isDirtyRef.current = false;
+        setSaveStatus(localOk ? 'saved' : 'error');
+        setSaveErrorDetail(localOk ? '' : localErrMsg);
+        if (manualSaveTrigger > 0) {
+          showToast(
+            localOk
+              ? `저장키 [${safeKey}]에 저장되었습니다.`
+              : `클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.`
+          );
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const msg =
+          err?.code === 'permission-denied'
+            ? 'Firestore 쓰기 권한이 없습니다. Firebase 규칙 또는 로그인 계정을 확인해 주세요.'
+            : err?.message || '클라우드 저장 중 오류가 발생했습니다.';
+        setSaveStatus('error');
+        setSaveErrorDetail(msg);
+        if (manualSaveTrigger > 0) {
+          showToast(`저장 오류: ${msg}`);
+        }
       }
     };
 
     syncRemote();
+    return () => {
+      cancelled = true;
+    };
   }, [
+    saveKey,
     teamData,
     adminEmails,
     approvedMembers,
@@ -1015,8 +1102,36 @@ export default function App() {
     firebaseAuthState.enabled,
     firebaseAuthState.db,
     isFirestoreReady,
-    isApprovedMember
+    isApprovedMember,
+    manualSaveTrigger
   ]);
+
+  const markEdited = () => {
+    isDirtyRef.current = true;
+  };
+
+  const handleApplySaveKey = (e) => {
+    if (e) e.preventDefault();
+    const cleaned = (saveKeyDraft || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+    if (!cleaned) {
+      setSaveErrorDetail('저장키는 영문, 숫자, 하이픈(-), 밑줄(_) 조합으로 입력해 주세요.');
+      setSaveStatus('error');
+      return;
+    }
+    setSaveKey(cleaned);
+    setSaveKeyDraft(cleaned);
+    setShowSaveKeyModal(false);
+    setSaveErrorDetail('');
+    showToast(`저장키가 [${cleaned}]로 설정되었습니다.`);
+  };
+
+  const handleManualSave = () => {
+    markEdited();
+    setManualSaveTrigger((n) => n + 1);
+  };
 
   // 승인된 명단에 추가되면 미승인 상태도 즉시 승인 역할로 승격
   useEffect(() => {
@@ -1030,6 +1145,7 @@ export default function App() {
   }, [adminEmails, approvedMembers, currentUser]);
 
   const updateField = (field, value) => {
+    markEdited();
     setTeamData((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -1047,6 +1163,7 @@ export default function App() {
   const isHidden = (elId) => teamData.hiddenElements.includes(elId);
 
   const handleHideElement = (elId, label = '요소') => {
+    markEdited();
     setTeamData((prev) => ({
       ...prev,
       hiddenElements: prev.hiddenElements.includes(elId)
@@ -1057,11 +1174,13 @@ export default function App() {
   };
 
   const handleRestoreAllElements = () => {
+    markEdited();
     setTeamData((prev) => ({ ...prev, hiddenElements: [] }));
     showToast('숨긴 요소가 모두 복원되었습니다.');
   };
 
   const moveSection = (index, direction) => {
+    markEdited();
     const nextOrder = [...teamData.aboutSectionOrder];
     const targetIdx = index + direction;
     if (targetIdx < 0 || targetIdx >= nextOrder.length) return;
@@ -1070,8 +1189,13 @@ export default function App() {
   };
 
   const handleResetAllData = () => {
+    markEdited();
     setTeamData(INITIAL_TEAM_DATA);
-    localStorage.removeItem('team_velo_full_data_v1');
+    try {
+      localStorage.removeItem('team_velo_full_data_v1');
+    } catch {
+      // 삭제 실패 무시
+    }
     showToast('초기 기본 데이터로 복원되었습니다.');
   };
 
@@ -2007,33 +2131,40 @@ export default function App() {
               </div>
             </button>
 
-            <nav className="hidden md:flex items-center gap-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                      isActive
-                        ? 'text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                    style={isActive ? { backgroundColor: primaryColor } : {}}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* 우측 편집 모드 / 로그인 / 계정 상태 버튼 */}
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSaveKeyDraft(saveKey);
+                  setShowSaveKeyModal(true);
+                }}
+                title="저장키 설정"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                <span>키: {saveKey}</span>
+              </button>
+
               {isAdmin && (
                 <>
+                  <button
+                    type="button"
+                    onClick={handleManualSave}
+                    className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      saveStatus === 'error'
+                        ? 'bg-red-50 text-red-700 border-red-300'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
+                    }`}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>
+                      {saveStatus === 'saving'
+                        ? '저장 중...'
+                        : saveStatus === 'error'
+                        ? '저장 오류'
+                        : '저장'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setInlineEditEnabled((prev) => !prev)}
@@ -2141,6 +2272,24 @@ export default function App() {
         <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto">
           <main className="flex-1 px-4 sm:px-6 py-8 overflow-y-auto">
             <div className="max-w-5xl mx-auto space-y-6">
+              {saveStatus === 'error' && (
+                <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-extrabold">저장 중 오류가 발생했습니다</p>
+                    <p className="mt-0.5 text-red-700">
+                      {saveErrorDetail || '저장키 또는 Firebase 권한/연결 상태를 확인해 주세요.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleManualSave}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold shrink-0 cursor-pointer"
+                  >
+                    다시 저장
+                  </button>
+                </div>
+              )}
+
               {activeTab === 'about' && (
                 <div className="space-y-6">
                   {teamData.aboutSectionOrder.map((secKey) => renderAboutSection(secKey))}
@@ -2846,809 +2995,39 @@ export default function App() {
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">관리자 비주얼 에디터</h3>
-                  <p className="text-[11px] text-slate-400">색상·배치·호칭·팝업·팀원 관리</p>
+                  <p className="text-[11px] text-slate-400">
+                    저장키 <span className="font-bold text-slate-700">{saveKey}</span> ·{' '}
+                    {saveStatus === 'saving'
+                      ? '저장 중...'
+                      : saveStatus === 'error'
+                      ? '저장 오류'
+                      : saveStatus === 'saved'
+                      ? '저장 완료'
+                      : '자동 저장 준비됨'}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetAllData}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>초기화</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleManualSave}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>저장</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetAllData}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>초기화</span>
+                  </button>
+                </div>
               </div>
-
-              <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
-                {[
-                  { id: 'design', label: '디자인', icon: Palette },
-                  { id: 'content', label: '콘텐츠', icon: FileText },
-                  { id: 'members', label: '팀원·호칭', icon: Users },
-                  { id: 'push', label: '알림·팝업', icon: Bell }
-                ].map((t) => {
-                  const Icon = t.icon;
-                  const active = editorTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setEditorTab(t.id)}
-                      className={`py-2 rounded-lg flex flex-col items-center gap-1 cursor-pointer ${
-                        active ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{t.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {editorTab === 'design' && (
-                <div className="space-y-4 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-2">메인 컬러</label>
-                    <div className="flex flex-wrap gap-2">
-                      {COLOR_PRESETS.map((c) => (
-                        <button
-                          key={c.hex}
-                          type="button"
-                          onClick={() => updateField('primaryColor', c.hex)}
-                          className="w-7 h-7 rounded-full border-2 border-white shadow ring-1 ring-slate-300 flex items-center justify-center cursor-pointer"
-                          style={{ backgroundColor: c.hex }}
-                          title={c.name}
-                        >
-                          {primaryColor === c.hex && <Check className="w-3.5 h-3.5 text-white" />}
-                        </button>
-                      ))}
-                      <input
-                        type="color"
-                        value={primaryColor}
-                        onChange={(e) => updateField('primaryColor', e.target.value)}
-                        className="w-7 h-7 rounded cursor-pointer border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => updateField('heroAlign', 'left')}
-                      className={`py-2 rounded-xl border font-bold inline-flex items-center justify-center gap-1 cursor-pointer ${
-                        teamData.heroAlign === 'left'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      <AlignLeft className="w-3.5 h-3.5" />
-                      <span>좌측 정렬</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateField('heroAlign', 'center')}
-                      className={`py-2 rounded-xl border font-bold inline-flex items-center justify-center gap-1 cursor-pointer ${
-                        teamData.heroAlign === 'center'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      <AlignCenter className="w-3.5 h-3.5" />
-                      <span>중앙 정렬</span>
-                    </button>
-                  </div>
-
-                  <ImageAssetField
-                    label="심볼 로고 이미지"
-                    value={teamData.logoImage}
-                    maxDimension={400}
-                    onChange={(val) => updateField('logoImage', val)}
-                    onClear={() => updateField('logoImage', '')}
-                  />
-
-                  <div className="space-y-1.5">
-                    <p className="font-bold text-slate-700">소개 섹션 순서</p>
-                    {teamData.aboutSectionOrder.map((sec, idx) => (
-                      <div
-                        key={sec}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
-                      >
-                        <span className="font-semibold text-slate-700">{sec}</span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveSection(idx, -1)}
-                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
-                          >
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === teamData.aboutSectionOrder.length - 1}
-                            onClick={() => moveSection(idx, 1)}
-                            className="p-1 rounded bg-white border border-slate-200 disabled:opacity-30 cursor-pointer"
-                          >
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {teamData.hiddenElements.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleRestoreAllElements}
-                      className="w-full py-2 rounded-xl border border-slate-300 font-bold text-slate-700 cursor-pointer"
-                    >
-                      숨긴 요소 복원 ({teamData.hiddenElements.length}개)
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {editorTab === 'content' && (
-                <div className="space-y-4 text-xs">
-                  <form onSubmit={handleAddCustomImage} className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <p className="font-extrabold text-slate-800">추가 이미지 카드 등록</p>
-                    <input
-                      type="text"
-                      value={newCustomImg.title}
-                      onChange={(e) => setNewCustomImg({ ...newCustomImg, title: e.target.value })}
-                      placeholder="카드 제목"
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <input
-                      type="text"
-                      value={newCustomImg.caption}
-                      onChange={(e) => setNewCustomImg({ ...newCustomImg, caption: e.target.value })}
-                      placeholder="카드 설명"
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <ImageAssetField
-                      value={newCustomImg.image}
-                      maxDimension={1200}
-                      onChange={(val) => setNewCustomImg({ ...newCustomImg, image: val })}
-                      onClear={() => setNewCustomImg({ ...newCustomImg, image: '' })}
-                    />
-                    <button
-                      type="submit"
-                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
-                    >
-                      + 카드 추가
-                    </button>
-                  </form>
-
-                  <form onSubmit={handleAddSponsor} className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <p className="font-extrabold text-slate-800">새 스폰서 추가</p>
-                    <input
-                      type="text"
-                      value={newSponsor.name}
-                      onChange={(e) => setNewSponsor({ ...newSponsor, name: e.target.value })}
-                      placeholder="스폰서 이름 *"
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <input
-                      type="text"
-                      value={newSponsor.tier}
-                      onChange={(e) => setNewSponsor({ ...newSponsor, tier: e.target.value })}
-                      placeholder="등급 (예: 공식 스폰서)"
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <input
-                      type="text"
-                      value={newSponsor.url}
-                      onChange={(e) => setNewSponsor({ ...newSponsor, url: e.target.value })}
-                      placeholder="https://..."
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <input
-                      type="text"
-                      value={newSponsor.description}
-                      onChange={(e) => setNewSponsor({ ...newSponsor, description: e.target.value })}
-                      placeholder="후원 소개"
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <button
-                      type="submit"
-                      className="w-full py-2 rounded-xl text-white font-bold cursor-pointer"
-                      style={{ backgroundColor: primaryColor }}
-                    >
-                      + 스폰서 추가
-                    </button>
-                  </form>
-                </div>
-              )}
-
-              {editorTab === 'members' && (
-                <div className="space-y-4 text-xs">
-                  <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div>
-                      <p className="font-extrabold text-slate-900">호칭 문구 설정</p>
-                      <p className="text-[11px] text-slate-500">
-                        {roleTitles.leader} · {roleTitles.executive} · {roleTitles.member} ·{' '}
-                        {roleTitles.photo}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowRoleModal(true)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
-                    >
-                      호칭 변경창
-                    </button>
-                  </div>
-
-                  {pendingRequestsCount > 0 && (
-                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
-                      <p className="font-extrabold text-amber-900">
-                        승인 대기 요청 ({pendingRequestsCount}건)
-                      </p>
-                      {accessRequests
-                        .filter((r) => r.status === 'pending')
-                        .map((req) => (
-                          <div
-                            key={req.id}
-                            className="p-2.5 rounded-xl bg-white border border-amber-200 space-y-1.5"
-                          >
-                            <p className="font-bold text-slate-900">
-                              {getDisplayName(req.email, req.nickname)} ({req.email})
-                            </p>
-                            <p className="text-slate-600">{req.note}</p>
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleApproveRequest(req)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
-                              >
-                                승인
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRejectRequest(req.id)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-bold cursor-pointer"
-                              >
-                                거절
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-
-                  <form
-                    onSubmit={handleAddAdminEmail}
-                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
-                  >
-                    <p className="font-extrabold text-slate-900">관리자(팀장/임원) 추가</p>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="text"
-                        value={newAdminNickname}
-                        onChange={(e) => setNewAdminNickname(e.target.value)}
-                        placeholder="닉네임"
-                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <select
-                        value={newAdminRoleKey}
-                        onChange={(e) => setNewAdminRoleKey(e.target.value)}
-                        className="px-2 py-2 rounded-lg border border-slate-300 bg-white font-bold"
-                      >
-                        <option value="leader">{roleTitles.leader}</option>
-                        <option value="executive">{roleTitles.executive}</option>
-                      </select>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="email"
-                        value={newAdminEmail}
-                        onChange={(e) => setNewAdminEmail(e.target.value)}
-                        placeholder="admin@gmail.com"
-                        className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-2 rounded-lg bg-slate-900 text-white font-bold cursor-pointer"
-                      >
-                        추가
-                      </button>
-                    </div>
-                    <div className="space-y-1 pt-1">
-                      {adminEmails.map((adm) => (
-                        <div
-                          key={adm}
-                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-slate-200"
-                        >
-                          <span className="truncate font-semibold text-slate-800">
-                            {getDisplayName(adm)} · {getRoleTitleForEmail(adm, 'admin')}
-                          </span>
-                          {adm !== DEFAULT_ADMIN_EMAIL && adminEmails.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveAdminEmail(adm)}
-                              className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </form>
-
-                  <form
-                    onSubmit={handleAddApprovedMember}
-                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
-                  >
-                    <p className="font-extrabold text-slate-900">승인 팀원 추가 & 호칭 지정</p>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="text"
-                        value={newMemberNickname}
-                        onChange={(e) => setNewMemberNickname(e.target.value)}
-                        placeholder="팀원 닉네임"
-                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                      />
-                      <input
-                        type="email"
-                        value={newMemberEmail}
-                        onChange={(e) => setNewMemberEmail(e.target.value)}
-                        placeholder="member@gmail.com"
-                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="w-full py-2 rounded-lg text-white font-bold cursor-pointer"
-                      style={{ backgroundColor: primaryColor }}
-                    >
-                      + 팀원 등록
-                    </button>
-                    <div className="space-y-1.5 pt-1">
-                      {approvedMembers.map((memEmail) => (
-                        <div
-                          key={memEmail}
-                          className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200"
-                        >
-                          <span className="truncate font-semibold text-slate-800">
-                            {getDisplayName(memEmail)}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <select
-                              value={
-                                memberTitleMap[memEmail] ||
-                                (adminEmails.includes(memEmail) ? 'leader' : 'member')
-                              }
-                              onChange={(e) =>
-                                handleChangeMemberRoleTitle(memEmail, e.target.value)
-                              }
-                              className="px-2 py-1 rounded border border-slate-200 text-[11px] font-bold bg-slate-50"
-                            >
-                              <option value="leader">{roleTitles.leader}</option>
-                              <option value="executive">{roleTitles.executive}</option>
-                              <option value="member">{roleTitles.member}</option>
-                              <option value="photo">{roleTitles.photo}</option>
-                            </select>
-                            {!adminEmails.includes(memEmail) && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveApprovedMember(memEmail)}
-                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </form>
-                </div>
-              )}
-
-              {editorTab === 'push' && (
-                <div className="space-y-4 text-xs">
-                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between">
-                    <div>
-                      <p className="font-extrabold text-sky-950">앱 시작 팝업 설정</p>
-                      <p className="text-[11px] text-sky-800">
-                        현재 상태: {teamData.startupPopup?.enabled ? '사용 중' : '꺼짐'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowStartupPopupConfigModal(true)}
-                      className="px-3 py-1.5 rounded-xl bg-sky-600 text-white font-bold cursor-pointer"
-                    >
-                      팝업 설정창
-                    </button>
-                  </div>
-
-                  <form
-                    onSubmit={handleSendPush}
-                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
-                  >
-                    <p className="font-extrabold text-slate-900">푸시 알림 미리보기</p>
-                    <input
-                      type="text"
-                      value={pushDraft.title}
-                      onChange={(e) => setPushDraft({ ...pushDraft, title: e.target.value })}
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <textarea
-                      rows={2}
-                      value={pushDraft.body}
-                      onChange={(e) => setPushDraft({ ...pushDraft, body: e.target.value })}
-                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
-                    />
-                    <button
-                      type="submit"
-                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
-                    >
-                      알림 배너 테스트
-                    </button>
-                  </form>
-                </div>
-              )}
             </aside>
           )}
         </div>
-
-        {/* 구글 로그인 모달 */}
-        {showLoginModal && (
-          <div
-            onClick={() => setShowLoginModal(false)}
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-extrabold text-slate-900">Google 계정 로그인</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowLoginModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                승인된 팀원 및 관리자 구글 계정으로 로그인할 수 있습니다. 미승인 계정도 로그인 후 승인 요청을 보낼 수 있습니다.
-              </p>
-              {loginError && (
-                <p className="text-xs font-bold text-red-600 bg-red-50 p-3 rounded-xl border border-red-200">
-                  {loginError}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={isGoogleLoading}
-                onClick={handleGoogleLogin}
-                className="w-full py-3 rounded-xl text-white font-extrabold text-sm shadow cursor-pointer disabled:opacity-60"
-                style={{ backgroundColor: primaryColor }}
-              >
-                {isGoogleLoading ? '구글 로그인 연결 중...' : 'Google 계정으로 계속하기'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 내 닉네임 변경 모달 (마이페이지) */}
-        {showNicknameModal && currentUser && (
-          <div
-            onClick={() => setShowNicknameModal(false)}
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={handleSaveMyNickname}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-extrabold text-slate-900">내 닉네임 변경</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowNicknameModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <p className="text-xs text-slate-500">
-                커뮤니티와 상단 배지에 표시될 닉네임을 설정하세요.
-              </p>
-              <input
-                type="text"
-                required
-                value={nicknameDraft}
-                onChange={(e) => setNicknameDraft(e.target.value)}
-                placeholder="닉네임 입력"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowNicknameModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  저장
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* 관리자 호칭 변경창 */}
-        {showRoleModal && isAdmin && (
-          <div
-            onClick={() => setShowRoleModal(false)}
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={(e) => {
-                handleSaveRoleTitles(e);
-                setShowRoleModal(false);
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold text-slate-900">호칭 설정 (관리자)</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowRoleModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">리더 호칭</label>
-                  <input
-                    type="text"
-                    value={roleTitleDraft.leader}
-                    onChange={(e) =>
-                      setRoleTitleDraft({ ...roleTitleDraft, leader: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">임원 호칭</label>
-                  <input
-                    type="text"
-                    value={roleTitleDraft.executive}
-                    onChange={(e) =>
-                      setRoleTitleDraft({ ...roleTitleDraft, executive: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">일반 멤버 호칭</label>
-                  <input
-                    type="text"
-                    value={roleTitleDraft.member}
-                    onChange={(e) =>
-                      setRoleTitleDraft({ ...roleTitleDraft, member: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">사진 담당 호칭</label>
-                  <input
-                    type="text"
-                    value={roleTitleDraft.photo}
-                    onChange={(e) =>
-                      setRoleTitleDraft({ ...roleTitleDraft, photo: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowRoleModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
-                >
-                  닫기
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  호칭 저장
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* 앱 시작 팝업 설정창 (관리자 전용) */}
-        {showStartupPopupConfigModal && isAdmin && (
-          <div
-            onClick={() => setShowStartupPopupConfigModal(false)}
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={handleSaveStartupPopup}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold text-slate-900">앱 시작 팝업 설정</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowStartupPopupConfigModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!startupPopupDraft.enabled}
-                  onChange={(e) =>
-                    setStartupPopupDraft({ ...startupPopupDraft, enabled: e.target.checked })
-                  }
-                />
-                <span>앱 시작 시 팝업 띄우기</span>
-              </label>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">팝업 제목</label>
-                <input
-                  type="text"
-                  value={startupPopupDraft.title || ''}
-                  onChange={(e) =>
-                    setStartupPopupDraft({ ...startupPopupDraft, title: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">팝업 안내 문구</label>
-                <textarea
-                  rows={3}
-                  value={startupPopupDraft.message || ''}
-                  onChange={(e) =>
-                    setStartupPopupDraft({ ...startupPopupDraft, message: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <ImageAssetField
-                label="팝업 이미지 (선택)"
-                value={startupPopupDraft.image || ''}
-                maxDimension={900}
-                onChange={(val) => setStartupPopupDraft({ ...startupPopupDraft, image: val })}
-                onClear={() => setStartupPopupDraft({ ...startupPopupDraft, image: '' })}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">버튼 문구</label>
-                  <input
-                    type="text"
-                    value={startupPopupDraft.ctaText || ''}
-                    onChange={(e) =>
-                      setStartupPopupDraft({ ...startupPopupDraft, ctaText: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">이동 탭</label>
-                  <select
-                    value={startupPopupDraft.ctaTab || 'gallery'}
-                    onChange={(e) =>
-                      setStartupPopupDraft({ ...startupPopupDraft, ctaTab: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
-                  >
-                    <option value="about">소개</option>
-                    <option value="achievements">입상</option>
-                    <option value="gallery">사진</option>
-                    <option value="sponsors">스폰서</option>
-                    <option value="join">입단</option>
-                    <option value="members">팀원페이지</option>
-                  </select>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowStartupPopupConfigModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  팝업 저장
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* 앱 시작 팝업 표시 모달 */}
-        {showStartupPopupModal && teamData.startupPopup?.enabled && (
-          <div
-            onClick={() => setShowStartupPopupModal(false)}
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl"
-            >
-              {teamData.startupPopup.image && (
-                <img
-                  src={teamData.startupPopup.image}
-                  alt={teamData.startupPopup.title}
-                  className="w-full h-48 object-cover"
-                />
-              )}
-              <div className="p-6 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span
-                    className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold text-white"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    {teamData.startupPopup.badge || 'NOTICE'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowStartupPopupModal(false)}
-                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <h3 className="text-lg font-extrabold text-slate-900">
-                  {teamData.startupPopup.title}
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {teamData.startupPopup.message}
-                </p>
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowStartupPopupModal(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
-                  >
-                    닫기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(teamData.startupPopup.ctaTab || 'gallery');
-                      setShowStartupPopupModal(false);
-                    }}
-                    className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    {teamData.startupPopup.ctaText || '바로 보기'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* 갤러리 사진 확대 라이트박스 모달 */}
         {selectedPhoto && (
@@ -3789,6 +3168,65 @@ export default function App() {
                 확인했습니다
               </button>
             </div>
+          </div>
+        )}
+
+        {/* 저장키 설정 모달 */}
+        {showSaveKeyModal && (
+          <div
+            onClick={() => setShowSaveKeyModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleApplySaveKey}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">저장키(Save Key) 설정</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveKeyModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-slate-500 leading-relaxed">
+                같은 저장키를 입력하면 기기나 브라우저가 달라도 같은 팀 데이터를 불러오고 저장할 수 있습니다.
+              </p>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">저장키</label>
+                <input
+                  type="text"
+                  value={saveKeyDraft}
+                  onChange={(e) => setSaveKeyDraft(e.target.value.toUpperCase())}
+                  placeholder="예: KOTMILY-TEAM-KEY"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-900 uppercase"
+                />
+              </div>
+              {saveErrorDetail && saveStatus === 'error' && (
+                <p className="text-[11px] font-bold text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-200">
+                  {saveErrorDetail}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveKeyModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-white font-bold cursor-pointer"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  저장키 적용
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </div>
