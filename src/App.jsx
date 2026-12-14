@@ -14,10 +14,17 @@ import {
   X,
   LogIn,
   LogOut,
-  ShieldCheck
+  ShieldCheck,
+  Edit3,
+  Plus,
+  Trash2,
+  Save
 } from 'lucide-react';
 
-// 팀 기본 샘플 데이터 (추후 관리자/연동 기능 확장 가능)
+// 관리자 및 팀 기본 샘플 데이터 (추후 관리자/연동 기능 확장 가능)
+const ADMIN_EMAIL = 'admin@team.com';
+const MEMBER_DEMO_EMAIL = 'member@team.com';
+
 const INITIAL_TEAM_DATA = {
   teamName: 'TEAM VELO SEOUL',
   subName: '로드 사이클링 & 투어 클럽',
@@ -159,13 +166,13 @@ export default function App() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginError, setLoginError] = useState('');
   const [approvedMembers, setApprovedMembers] = useState([
-    'eunbeom11520@gmail.com',
-    'member@gmail.com'
+    ADMIN_EMAIL,
+    MEMBER_DEMO_EMAIL
   ]);
   const [memberPosts, setMemberPosts] = useState([
     {
       id: 'post-1',
-      author: 'eunbeom11520@gmail.com',
+      author: ADMIN_EMAIL,
       title: '이번 주 토요일 정기 라이딩 집결 공지',
       content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
       date: '오늘'
@@ -173,6 +180,27 @@ export default function App() {
   ]);
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
+
+  // 관리자 편집 상태 (팀 소개, 입상 추가, 사진 캡션/추가, 팀원 이메일 등록)
+  const [teamData, setTeamData] = useState(INITIAL_TEAM_DATA);
+  const [isEditingAbout, setIsEditingAbout] = useState(false);
+  const [aboutDraft, setAboutDraft] = useState({
+    heroTitle: INITIAL_TEAM_DATA.heroTitle,
+    heroSubtitle: INITIAL_TEAM_DATA.heroSubtitle,
+    foundedYear: INITIAL_TEAM_DATA.foundedYear,
+    baseRegion: INITIAL_TEAM_DATA.baseRegion,
+    regularRide: INITIAL_TEAM_DATA.regularRide,
+    introTitle: INITIAL_TEAM_DATA.introTitle,
+    introText: INITIAL_TEAM_DATA.introText
+  });
+  const [newAchTitle, setNewAchTitle] = useState('');
+  const [newAchRank, setNewAchRank] = useState('');
+  const [newAchRider, setNewAchRider] = useState('');
+  const [newPhotoCaption, setNewPhotoCaption] = useState('');
+  const [newPhotoCategory, setNewPhotoCategory] = useState('정기라이딩');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+
+  const isAdmin = currentUser?.role === 'admin';
 
   const [joinForm, setJoinForm] = useState({
     name: '',
@@ -198,7 +226,7 @@ export default function App() {
     setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
   };
 
-  // 로그인 처리 함수 (관리자 eunbeom11520@gmail.com 또는 승인된 팀원 이메일 지원)
+  // 로그인 처리 함수 (관리자 admin@team.com 또는 승인된 팀원 이메일 지원)
   const handleLoginSubmit = (e) => {
     e.preventDefault();
     const normalized = loginEmail.trim().toLowerCase();
@@ -207,7 +235,7 @@ export default function App() {
       return;
     }
 
-    if (normalized === 'eunbeom11520@gmail.com') {
+    if (normalized === ADMIN_EMAIL) {
       setCurrentUser({ email: normalized, role: 'admin' });
       setLoginError('');
       setShowLoginModal(false);
@@ -223,7 +251,7 @@ export default function App() {
       return;
     }
 
-    setLoginError('등록되지 않은 팀원 이메일입니다. (테스트용: eunbeom11520@gmail.com 또는 member@gmail.com)');
+    setLoginError('등록되지 않은 계정입니다.');
   };
 
   // 빠른 데모 로그인 핸들러
@@ -237,6 +265,81 @@ export default function App() {
   // 로그아웃 처리
   const handleLogout = () => {
     setCurrentUser(null);
+    setIsEditingAbout(false);
+  };
+
+  // 소개 수정 저장
+  const handleSaveAbout = (e) => {
+    e.preventDefault();
+    setTeamData((prev) => ({
+      ...prev,
+      ...aboutDraft
+    }));
+    setIsEditingAbout(false);
+  };
+
+  // 새 입상 기록 추가 (관리자 전용)
+  const handleAddAchievement = (e) => {
+    e.preventDefault();
+    if (!isAdmin || !newAchTitle.trim() || !newAchRank.trim()) return;
+    setTeamData((prev) => ({
+      ...prev,
+      achievements: [
+        {
+          id: `ach-${Date.now()}`,
+          year: '2026',
+          title: newAchTitle.trim(),
+          rank: newAchRank.trim(),
+          rider: newAchRider.trim() || 'TEAM VELO',
+          image:
+            'https://images.unsplash.com/photo-1541625602330-2277a4c46182?auto=format&fit=crop&w=900&q=80'
+        },
+        ...prev.achievements
+      ]
+    }));
+    setNewAchTitle('');
+    setNewAchRank('');
+    setNewAchRider('');
+  };
+
+  // 입상 기록 삭제 (관리자 전용)
+  const handleDeleteAchievement = (achId) => {
+    if (!isAdmin) return;
+    setTeamData((prev) => ({
+      ...prev,
+      achievements: prev.achievements.filter((item) => item.id !== achId)
+    }));
+  };
+
+  // 새 갤러리 카드 추가 (관리자 전용)
+  const handleAddPhoto = (e) => {
+    e.preventDefault();
+    if (!isAdmin || !newPhotoCaption.trim()) return;
+    setTeamData((prev) => ({
+      ...prev,
+      gallery: [
+        {
+          id: `ph-${Date.now()}`,
+          category: newPhotoCategory,
+          caption: newPhotoCaption.trim(),
+          date: '최근 등록',
+          image:
+            'https://images.unsplash.com/photo-1517649763962-0c623066013b?auto=format&fit=crop&w=800&q=80'
+        },
+        ...prev.gallery
+      ]
+    }));
+    setNewPhotoCaption('');
+  };
+
+  // 팀원 이메일 승인 추가 (관리자 전용)
+  const handleAddApprovedMember = (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const normalized = newMemberEmail.trim().toLowerCase();
+    if (!normalized || approvedMembers.includes(normalized)) return;
+    setApprovedMembers((prev) => [...prev, normalized]);
+    setNewMemberEmail('');
   };
 
   // 팀원 커뮤니티 새 글 등록
@@ -271,14 +374,14 @@ export default function App() {
               className="flex items-center gap-2.5 text-left cursor-pointer shrink-0"
             >
               <span className="w-10 h-10 rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-sm">
-                {INITIAL_TEAM_DATA.logoText}
+                {teamData.logoText}
               </span>
               <div>
                 <div className="font-extrabold text-base sm:text-lg text-slate-900 leading-none">
-                  {INITIAL_TEAM_DATA.teamName}
+                  {teamData.teamName}
                 </div>
                 <div className="text-[11px] text-slate-400 font-medium mt-0.5 hidden sm:block">
-                  {INITIAL_TEAM_DATA.subName}
+                  {teamData.subName}
                 </div>
               </div>
             </button>
@@ -366,93 +469,240 @@ export default function App() {
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8">
           {activeTab === 'about' && (
             <div className="space-y-6">
-              <section className="relative rounded-3xl overflow-hidden bg-slate-900 text-white min-h-[340px] flex items-center shadow-lg">
-                <img
-                  src={INITIAL_TEAM_DATA.heroImage}
-                  alt="팀 메인 배너"
-                  className="absolute inset-0 w-full h-full object-cover opacity-50"
-                />
-                <div className="relative z-10 p-8 md:p-12 max-w-2xl space-y-4">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-xs font-bold">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{INITIAL_TEAM_DATA.subName}</span>
+              {isAdmin && (
+                <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+                  <span className="text-xs sm:text-sm font-bold text-amber-900">
+                    관리자 편집 모드가 활성화되었습니다. 소개 내용을 바로 수정할 수 있어요.
                   </span>
-                  <h1 className="text-3xl md:text-5xl font-extrabold leading-tight">
-                    {INITIAL_TEAM_DATA.heroTitle}
-                  </h1>
-                  <p className="text-slate-200 text-sm md:text-base leading-relaxed">
-                    {INITIAL_TEAM_DATA.heroSubtitle}
-                  </p>
-                  <div className="flex flex-wrap gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('join')}
-                      className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm cursor-pointer"
-                    >
-                      팀 입단 신청하기
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('gallery')}
-                      className="px-5 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-sm border border-white/25 cursor-pointer"
-                    >
-                      라이딩 갤러리 보기
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAboutDraft({
+                        heroTitle: teamData.heroTitle,
+                        heroSubtitle: teamData.heroSubtitle,
+                        foundedYear: teamData.foundedYear,
+                        baseRegion: teamData.baseRegion,
+                        regularRide: teamData.regularRide,
+                        introTitle: teamData.introTitle,
+                        introText: teamData.introText
+                      });
+                      setIsEditingAbout((prev) => !prev);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{isEditingAbout ? '편집 닫기' : '소개 수정하기'}</span>
+                  </button>
                 </div>
-              </section>
+              )}
 
-              <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
-                  <Calendar className="w-6 h-6 text-blue-600 shrink-0" />
-                  <div>
-                    <p className="text-xs text-slate-400 font-semibold">창단 연도</p>
-                    <p className="font-extrabold text-slate-900">{INITIAL_TEAM_DATA.foundedYear}</p>
+              {isAdmin && isEditingAbout ? (
+                <form
+                  onSubmit={handleSaveAbout}
+                  className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4"
+                >
+                  <h2 className="text-lg font-extrabold text-slate-900">팀 소개 정보 편집</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">메인 문구</label>
+                      <input
+                        type="text"
+                        value={aboutDraft.heroTitle}
+                        onChange={(e) => setAboutDraft({ ...aboutDraft, heroTitle: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">창단 연도</label>
+                      <input
+                        type="text"
+                        value={aboutDraft.foundedYear}
+                        onChange={(e) => setAboutDraft({ ...aboutDraft, foundedYear: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">주요 활동 거점</label>
+                      <input
+                        type="text"
+                        value={aboutDraft.baseRegion}
+                        onChange={(e) => setAboutDraft({ ...aboutDraft, baseRegion: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">정기 라이딩</label>
+                      <input
+                        type="text"
+                        value={aboutDraft.regularRide}
+                        onChange={(e) => setAboutDraft({ ...aboutDraft, regularRide: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
-                  <MapPin className="w-6 h-6 text-amber-500 shrink-0" />
                   <div>
-                    <p className="text-xs text-slate-400 font-semibold">주요 활동 거점</p>
-                    <p className="font-extrabold text-slate-900">{INITIAL_TEAM_DATA.baseRegion}</p>
-                  </div>
-                </div>
-                <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
-                  <Bike className="w-6 h-6 text-blue-600 shrink-0" />
-                  <div>
-                    <p className="text-xs text-slate-400 font-semibold">정기 라이딩</p>
-                    <p className="font-extrabold text-slate-900">{INITIAL_TEAM_DATA.regularRide}</p>
-                  </div>
-                </div>
-              </section>
-
-              <section className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                <div className="lg:col-span-7 space-y-3">
-                  <h2 className="text-2xl font-extrabold text-slate-900">
-                    {INITIAL_TEAM_DATA.introTitle}
-                  </h2>
-                  <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-                    {INITIAL_TEAM_DATA.introText}
-                  </p>
-                </div>
-                <div className="lg:col-span-5">
-                  <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100">
-                    <img
-                      src={INITIAL_TEAM_DATA.aboutImage}
-                      alt="팀 소개 대표 사진"
-                      className="w-full h-full object-cover"
+                    <label className="block text-xs font-bold text-slate-700 mb-1">서브 설명</label>
+                    <textarea
+                      rows={2}
+                      value={aboutDraft.heroSubtitle}
+                      onChange={(e) => setAboutDraft({ ...aboutDraft, heroSubtitle: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
                     />
                   </div>
-                </div>
-              </section>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">팀 소개 본문</label>
+                    <textarea
+                      rows={3}
+                      value={aboutDraft.introText}
+                      onChange={(e) => setAboutDraft({ ...aboutDraft, introText: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingAbout(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>변경사항 저장</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <section className="relative rounded-3xl overflow-hidden bg-slate-900 text-white min-h-[340px] flex items-center shadow-lg">
+                    <img
+                      src={teamData.heroImage}
+                      alt="팀 메인 배너"
+                      className="absolute inset-0 w-full h-full object-cover opacity-50"
+                    />
+                    <div className="relative z-10 p-8 md:p-12 max-w-2xl space-y-4">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-xs font-bold">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{teamData.subName}</span>
+                      </span>
+                      <h1 className="text-3xl md:text-5xl font-extrabold leading-tight">
+                        {teamData.heroTitle}
+                      </h1>
+                      <p className="text-slate-200 text-sm md:text-base leading-relaxed">
+                        {teamData.heroSubtitle}
+                      </p>
+                      <div className="flex flex-wrap gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('join')}
+                          className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm cursor-pointer"
+                        >
+                          팀 입단 신청하기
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('gallery')}
+                          className="px-5 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-sm border border-white/25 cursor-pointer"
+                        >
+                          라이딩 갤러리 보기
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
+                      <Calendar className="w-6 h-6 text-blue-600 shrink-0" />
+                      <div>
+                        <p className="text-xs text-slate-400 font-semibold">창단 연도</p>
+                        <p className="font-extrabold text-slate-900">{teamData.foundedYear}</p>
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
+                      <MapPin className="w-6 h-6 text-amber-500 shrink-0" />
+                      <div>
+                        <p className="text-xs text-slate-400 font-semibold">주요 활동 거점</p>
+                        <p className="font-extrabold text-slate-900">{teamData.baseRegion}</p>
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-center gap-3.5">
+                      <Bike className="w-6 h-6 text-blue-600 shrink-0" />
+                      <div>
+                        <p className="text-xs text-slate-400 font-semibold">정기 라이딩</p>
+                        <p className="font-extrabold text-slate-900">{teamData.regularRide}</p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                    <div className="lg:col-span-7 space-y-3">
+                      <h2 className="text-2xl font-extrabold text-slate-900">
+                        {teamData.introTitle}
+                      </h2>
+                      <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
+                        {teamData.introText}
+                      </p>
+                    </div>
+                    <div className="lg:col-span-5">
+                      <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100">
+                        <img
+                          src={teamData.aboutImage}
+                          alt="팀 소개 대표 사진"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    </div>
+                  </section>
+                </>
+              )}
             </div>
           )}
 
           {activeTab === 'achievements' && (
             <div className="space-y-6">
               <h2 className="text-2xl font-extrabold text-slate-900">대회 입상 및 포디움 기록</h2>
+
+              {isAdmin && (
+                <form
+                  onSubmit={handleAddAchievement}
+                  className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3"
+                >
+                  <input
+                    type="text"
+                    value={newAchTitle}
+                    onChange={(e) => setNewAchTitle(e.target.value)}
+                    placeholder="대회명 입력"
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm sm:col-span-2"
+                  />
+                  <input
+                    type="text"
+                    value={newAchRank}
+                    onChange={(e) => setNewAchRank(e.target.value)}
+                    placeholder="순위 (예: 1위 우승)"
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>입상 추가</span>
+                  </button>
+                  <input
+                    type="text"
+                    value={newAchRider}
+                    onChange={(e) => setNewAchRider(e.target.value)}
+                    placeholder="출전 선수명 (선택)"
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:col-span-4"
+                  />
+                </form>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {INITIAL_TEAM_DATA.achievements.map((item) => (
+                {teamData.achievements.map((item) => (
                   <div
                     key={item.id}
                     className="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm"
@@ -466,6 +716,16 @@ export default function App() {
                       <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-amber-500 text-white text-xs font-extrabold">
                         {item.rank}
                       </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAchievement(item.id)}
+                          title="입상 기록 삭제"
+                          className="absolute top-3 right-3 p-2 rounded-lg bg-slate-900/80 hover:bg-red-600 text-white cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                     <div className="p-5 space-y-1.5">
                       <p className="text-xs font-bold text-slate-400">{item.year}</p>
@@ -481,8 +741,40 @@ export default function App() {
           {activeTab === 'gallery' && (
             <div className="space-y-6">
               <h2 className="text-2xl font-extrabold text-slate-900">팀 라이딩 & 대회 갤러리</h2>
+
+              {isAdmin && (
+                <form
+                  onSubmit={handleAddPhoto}
+                  className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3"
+                >
+                  <select
+                    value={newPhotoCategory}
+                    onChange={(e) => setNewPhotoCategory(e.target.value)}
+                    className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                  >
+                    <option value="정기라이딩">정기라이딩</option>
+                    <option value="대회스냅">대회스냅</option>
+                    <option value="투어">투어</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newPhotoCaption}
+                    onChange={(e) => setNewPhotoCaption(e.target.value)}
+                    placeholder="새 라이딩 사진 설명 입력"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>사진 카드 추가</span>
+                  </button>
+                </form>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {INITIAL_TEAM_DATA.gallery.map((ph) => (
+                {teamData.gallery.map((ph) => (
                   <div
                     key={ph.id}
                     onClick={() => setSelectedPhoto(ph)}
@@ -510,7 +802,7 @@ export default function App() {
             <div className="space-y-6">
               <h2 className="text-2xl font-extrabold text-slate-900">공식 후원사 및 파트너</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {INITIAL_TEAM_DATA.sponsors.map((sp) => (
+                {teamData.sponsors.map((sp) => (
                   <div
                     key={sp.id}
                     className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col justify-between space-y-4"
@@ -652,6 +944,42 @@ export default function App() {
                   {/* 팀원 커뮤니티 글쓰기 */}
                   <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
                     <h3 className="text-base font-extrabold text-slate-900">팀원 공지 & 번개 게시판</h3>
+                    {isAdmin && (
+                      <form
+                        onSubmit={handleAddApprovedMember}
+                        className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5"
+                      >
+                        <p className="text-xs font-extrabold text-slate-800">
+                          승인된 팀원 이메일 관리 (현재 {approvedMembers.length}명)
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="email"
+                            value={newMemberEmail}
+                            onChange={(e) => setNewMemberEmail(e.target.value)}
+                            placeholder="추가할 팀원 이메일 입력"
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            팀원 추가
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {approvedMembers.map((email) => (
+                            <span
+                              key={email}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
+                            >
+                              {email}
+                            </span>
+                          ))}
+                        </div>
+                      </form>
+                    )}
+
                     <form onSubmit={handleAddPost} className="space-y-3">
                       <input
                         type="text"
@@ -711,9 +1039,9 @@ export default function App() {
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">팀원 / 관리자 로그인</h3>
+                  <h3 className="text-lg font-extrabold text-slate-900">로그인</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    등록된 구글 이메일로 팀원 페이지에 입장합니다.
+                    등록된 이메일로 로그인해 주세요.
                   </p>
                 </div>
                 <button
@@ -728,13 +1056,13 @@ export default function App() {
               <form onSubmit={handleLoginSubmit} className="space-y-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    구글 계정 이메일
+                    이메일
                   </label>
                   <input
                     type="email"
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="eunbeom11520@gmail.com"
+                    placeholder="이메일 입력"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
@@ -749,29 +1077,9 @@ export default function App() {
                   type="submit"
                   className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm cursor-pointer"
                 >
-                  이메일로 로그인
+                  로그인
                 </button>
               </form>
-
-              <div className="pt-3 border-t border-slate-100 space-y-2">
-                <p className="text-[11px] font-bold text-slate-400">빠른 테스트 로그인</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickDemoLogin('eunbeom11520@gmail.com', 'admin')}
-                    className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-                  >
-                    관리자 바로 로그인
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickDemoLogin('member@gmail.com', 'member')}
-                    className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
-                  >
-                    팀원 바로 로그인
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
         )}
