@@ -26,7 +26,11 @@ import {
   Upload,
   Image as ImageIcon,
   RotateCcw,
-  Link2
+  Link2,
+  ArrowUp,
+  ArrowDown,
+  EyeOff,
+  UserCheck
 } from 'lucide-react';
 import { initializeApp, getApps } from 'firebase/app';
 import {
@@ -39,7 +43,6 @@ import {
 } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 
-// 기본 관리자 및 팀 샘플 데이터
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
 const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
@@ -54,7 +57,14 @@ const APP_VERSION = 'v1.4.0';
 const DEFAULT_TEAM_LEADER = '팀장 은범';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 
-// 관리자 전용 랜덤 복구 키 생성 헬퍼
+const SECTION_LABELS = {
+  hero: '메인 히어로 배너',
+  stats: '팀 핵심 지표(3칸)',
+  intro: '팀 소개 본문 + 사진',
+  highlights: '최근 입상 & 갤러리 요약',
+  customImages: '추가 이미지 영역'
+};
+
 const generateRandomRecoveryKey = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const pickBlock = (len) => {
@@ -167,6 +177,7 @@ const INITIAL_TEAM_DATA = {
       id: 'sp-1',
       name: 'AERO LAB CYCLING',
       tier: '메인 타이틀 스폰서',
+      logoImage: '',
       description: '팀 공식 커스텀 에어로 져지 및 빕숏 제작 후원, 팀원 상시 할인 지원.',
       url: 'https://example.com'
     },
@@ -174,6 +185,7 @@ const INITIAL_TEAM_DATA = {
       id: 'sp-2',
       name: 'VELO CARE WORKSHOP',
       tier: '공식 미캐닉 파트너',
+      logoImage: '',
       description: '프리미엄 로드바이크 정비샵. 대회 전 구동계 점검 및 할인 혜택 제공.',
       url: 'https://example.com'
     },
@@ -209,7 +221,6 @@ const INITIAL_TEAM_DATA = {
   }
 };
 
-// 로컬 이미지를 Canvas로 리사이징해 Data URL로 변환 (스토리지 용량 절약)
 const readImageFileAsDataUrl = (file, maxDimension = 1200) =>
   new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -245,7 +256,6 @@ const readImageFileAsDataUrl = (file, maxDimension = 1200) =>
     reader.readAsDataURL(file);
   });
 
-// 화면 위 텍스트를 직접 클릭해 수정할 수 있는 컴포넌트
 function EditableText({
   value,
   onSave,
@@ -339,7 +349,6 @@ function EditableText({
   );
 }
 
-// 공용 이미지 업로드 + URL 입력 필드
 function ImageAssetField({
   label,
   value,
@@ -405,7 +414,6 @@ function ImageAssetField({
   );
 }
 
-// 화면 위 외부 링크(URL + 표시 텍스트)를 직접 클릭해 수정할 수 있는 컴포넌트
 function EditableLink({
   href,
   label,
@@ -527,7 +535,7 @@ function EditableLink({
               setDraftLabel(label || '');
               setIsEditing(false);
             }}
-            className="px-2 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer shrink-0"
+            className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer shrink-0"
           >
             취소
           </button>
@@ -557,7 +565,6 @@ function EditableLink({
   );
 }
 
-// 환경 변수에서 Firebase 설정 읽기 (없으면 null 반환)
 const getFirebaseEnvConfig = () => {
   try {
     const viteEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
@@ -585,7 +592,6 @@ const getFirebaseEnvConfig = () => {
   }
 };
 
-// 렌더링 중 예기치 않은 예외가 발생해도 흰 화면 대신 안내를 보여주는 ErrorBoundary
 class SafeRenderBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -624,7 +630,6 @@ export default function App() {
   const [galleryPage, setGalleryPage] = useState(1);
   const [joinSubmitted, setJoinSubmitted] = useState(false);
 
-  // Firebase Auth & Firestore 연동 상태
   const [firebaseAuthState, setFirebaseAuthState] = useState({
     enabled: false,
     auth: null,
@@ -633,7 +638,7 @@ export default function App() {
   });
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isFirestoreReady, setIsFirestoreReady] = useState(false);
-  const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveStatus, setSaveStatus] = useState('idle');
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveErrorDetail, setSaveErrorDetail] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
@@ -642,7 +647,6 @@ export default function App() {
   const [manualSaveTrigger, setManualSaveTrigger] = useState(0);
   const isDirtyRef = React.useRef(false);
 
-  // 로그인 상태 및 모달 관리 (방문자 / 팀원 / 관리자)
   const [currentUser, setCurrentUser] = useState(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -676,7 +680,7 @@ export default function App() {
   });
   const [roleTitleDraft, setRoleTitleDraft] = useState(DEFAULT_ROLE_TITLES);
 
-  // 비주얼 편집기 패널 & 직접 클릭 편집 모드 상태
+  // 상세 편집 콘솔 상태 ('design' | 'content' | 'sections' | 'members')
   const [isVisualEditorOpen, setIsVisualEditorOpen] = useState(true);
   const [inlineEditEnabled, setInlineEditEnabled] = useState(true);
   const [editorTab, setEditorTab] = useState('design');
@@ -685,7 +689,19 @@ export default function App() {
   const [pushBanner, setPushBanner] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
 
-  // 승인 요청 목록 & 요청 메시지 상태
+  // 새 요소 추가 입력 상태
+  const [newCustomImgTitle, setNewCustomImgTitle] = useState('');
+  const [newCustomImgCaption, setNewCustomImgCaption] = useState('');
+  const [newCustomImgUrl, setNewCustomImgUrl] = useState('');
+  const [newCustomImgWidth, setNewCustomImgWidth] = useState(280);
+  const [newSponsorName, setNewSponsorName] = useState('');
+  const [newSponsorTier, setNewSponsorTier] = useState('공식 파트너');
+  const [newSponsorDesc, setNewSponsorDesc] = useState('');
+  const [newSponsorUrl, setNewSponsorUrl] = useState('https://example.com');
+  const [newSponsorLogo, setNewSponsorLogo] = useState('');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [newMemberNickname, setNewMemberNickname] = useState('');
+
   const [accessRequests, setAccessRequests] = useState([]);
   const [requestNote, setRequestNote] = useState('');
   const [requestSentMessage, setRequestSentMessage] = useState('');
@@ -703,7 +719,6 @@ export default function App() {
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
 
-  // 사이트 데이터 및 편집 입력 상태
   const [teamData, setTeamData] = useState(() => {
     try {
       const saved = localStorage.getItem('team_velo_full_data_v1');
@@ -741,14 +756,12 @@ export default function App() {
   const [newPhotoCategory, setNewPhotoCategory] = useState('정기라이딩');
   const [newPhotoImage, setNewPhotoImage] = useState('');
 
-  // 호칭 설정창(관리자), 닉네임 변경창(마이페이지), 앱 시작 팝업 설정창 & 표시 상태
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [showNicknameModal, setShowNicknameModal] = useState(false);
   const [showStartupPopupModal, setShowStartupPopupModal] = useState(false);
   const [showStartupPopupConfigModal, setShowStartupPopupConfigModal] = useState(false);
   const [startupPopupDraft, setStartupPopupDraft] = useState(INITIAL_TEAM_DATA.startupPopup);
 
-  // 브라우저 탭 제목도 사이트 이름과 동기화
   useEffect(() => {
     const nextTitle = (teamData.teamName || '').trim() || 'team kotmily';
     if (typeof document !== 'undefined') {
@@ -768,7 +781,6 @@ export default function App() {
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
 
-  // 관리자 상태에서만 랜덤 복구 키 생성 및 유지
   useEffect(() => {
     if (!isAdmin) {
       setRecoveryKey('');
@@ -795,7 +807,6 @@ export default function App() {
     }
   }, [isAdmin, recoveryKey]);
 
-  // 이메일 대신 닉네임(없으면 이메일 앞부분)을 반환하는 헬퍼
   const getDisplayName = (email, fallbackName = '') => {
     const normalized = (email || '').trim().toLowerCase();
     if (memberNicknames[normalized]?.trim()) {
@@ -851,7 +862,6 @@ export default function App() {
     });
   }, [teamData.startupPopup]);
 
-  // 앱 시작 팝업 자동 표시 (설정에서 활성화된 경우)
   useEffect(() => {
     const popup = teamData.startupPopup;
     if (!popup?.enabled) return;
@@ -888,7 +898,6 @@ export default function App() {
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
-  // Firebase Auth & Firestore 초기화 및 실시간 구독 (저장키 기반 문서 분리)
   useEffect(() => {
     const config = getFirebaseEnvConfig();
     if (!config) return;
@@ -905,7 +914,6 @@ export default function App() {
         .trim()
         .toUpperCase()
         .replace(/[^A-Z0-9_-]/g, '_');
-      // 복구 키가 별도 입력/적용되지 않은 상태에서는 공용 기본 문서(state_PUBLIC_MAIN)를 구독해 모두에게 같은 화면을 보여줌
       const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
       const docRef = doc(db, 'team_velo_public', targetDocId);
       const unsubDoc = onSnapshot(
@@ -996,7 +1004,6 @@ export default function App() {
     }
   }, [recoveryKey]);
 
-  // 로컬 저장 및 Firestore 동기화 (70% 정체 방지 타임아웃 + 진행률 완료 처리)
   useEffect(() => {
     let localOk = true;
     let localErrMsg = '';
@@ -1058,7 +1065,6 @@ export default function App() {
       setSaveProgress(70);
       setSaveErrorDetail('');
 
-      // 네트워크/Firebase 응답 지연 시 70%에서 멈추지 않고 안내 후 마무리
       const stallTimer = setTimeout(() => {
         if (cancelled) return;
         setSaveStatus('error');
@@ -1069,7 +1075,6 @@ export default function App() {
       }, 6000);
 
       try {
-        // 별도 복구 키를 적용한 경우에만 해당 복구 키 문서에 쓰고, 기본 상태에서는 공용 문서에 저장
         const safeKey = (isAdmin ? recoveryKey : '')
           .trim()
           .toUpperCase()
@@ -1179,7 +1184,6 @@ export default function App() {
     setManualSaveTrigger((n) => n + 1);
   };
 
-  // 승인된 명단에 추가되면 미승인 상태도 즉시 승인 역할로 승격
   useEffect(() => {
     if (!currentUser?.email) return;
     const normalized = currentUser.email.trim().toLowerCase();
@@ -1208,6 +1212,30 @@ export default function App() {
 
   const isHidden = (elId) => teamData.hiddenElements.includes(elId);
 
+  const toggleHiddenElement = (elId) => {
+    markEdited();
+    setTeamData((prev) => {
+      const exists = prev.hiddenElements.includes(elId);
+      return {
+        ...prev,
+        hiddenElements: exists
+          ? prev.hiddenElements.filter((item) => item !== elId)
+          : [...prev.hiddenElements, elId]
+      };
+    });
+  };
+
+  const moveSection = (index, direction) => {
+    markEdited();
+    setTeamData((prev) => {
+      const nextOrder = [...prev.aboutSectionOrder];
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= nextOrder.length) return prev;
+      [nextOrder[index], nextOrder[targetIndex]] = [nextOrder[targetIndex], nextOrder[index]];
+      return { ...prev, aboutSectionOrder: nextOrder };
+    });
+  };
+
   const handleResetAllData = () => {
     markEdited();
     setTeamData(INITIAL_TEAM_DATA);
@@ -1225,6 +1253,7 @@ export default function App() {
     const normalizedEmail = joinForm.email.trim().toLowerCase();
     const applicantName = joinForm.name.trim();
     const applicantPhone = joinForm.phone.trim();
+    markEdited();
     setMemberNicknames((prev) => ({
       ...prev,
       [normalizedEmail]: prev[normalizedEmail] || applicantName
@@ -1247,12 +1276,12 @@ export default function App() {
     setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
   };
 
-  // 로그인한 미승인 구글 계정이 관리자에게 팀원 승인 요청 전송
   const handleSendAccessRequest = (e) => {
     e.preventDefault();
     if (!currentUser?.email) return;
     const normalizedEmail = currentUser.email.trim().toLowerCase();
     const nextNick = nicknameDraft.trim() || currentUserDisplayName;
+    markEdited();
     if (nextNick) {
       setMemberNicknames((prev) => ({ ...prev, [normalizedEmail]: nextNick }));
     }
@@ -1280,7 +1309,37 @@ export default function App() {
     setRequestSentMessage('관리자에게 승인 요청이 전송되었습니다. 관리자 승인 후 이용해 주세요.');
   };
 
-  // 구글 로그인 처리 함수
+  const handleApproveRequest = (reqItem) => {
+    if (!isAdmin || !reqItem?.email) return;
+    const normalized = reqItem.email.trim().toLowerCase();
+    markEdited();
+    setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    if (reqItem.nickname?.trim()) {
+      setMemberNicknames((prev) => ({
+        ...prev,
+        [normalized]: prev[normalized] || reqItem.nickname.trim()
+      }));
+    }
+    setAccessRequests((prev) =>
+      prev.map((r) => (r.id === reqItem.id ? { ...r, status: 'approved' } : r))
+    );
+    showToast(`${getDisplayName(normalized, reqItem.nickname)} 님의 팀원 접근이 승인되었습니다.`);
+  };
+
+  const handleAddMemberDirectly = (e) => {
+    e.preventDefault();
+    if (!isAdmin || !newMemberEmail.trim()) return;
+    const normalized = newMemberEmail.trim().toLowerCase();
+    markEdited();
+    setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    if (newMemberNickname.trim()) {
+      setMemberNicknames((prev) => ({ ...prev, [normalized]: newMemberNickname.trim() }));
+    }
+    setNewMemberEmail('');
+    setNewMemberNickname('');
+    showToast(`${getDisplayName(normalized)} 님이 승인 팀원에 추가되었습니다.`);
+  };
+
   const handleGoogleLogin = async () => {
     setLoginError('');
     setRequestSentMessage('');
@@ -1352,7 +1411,6 @@ export default function App() {
     }
   };
 
-  // 로그아웃 처리
   const handleLogout = async () => {
     if (firebaseAuthState.enabled && firebaseAuthState.auth && currentUser?.provider === 'google') {
       try {
@@ -1365,10 +1423,10 @@ export default function App() {
     setRequestSentMessage('');
   };
 
-  // 새 입상 기록 추가 (관리자 전용)
   const handleAddAchievement = (e) => {
     e.preventDefault();
     if (!isAdmin || !newAchTitle.trim() || !newAchRank.trim()) return;
+    markEdited();
     setTeamData((prev) => ({
       ...prev,
       achievements: [
@@ -1392,19 +1450,19 @@ export default function App() {
     showToast('새 입상 기록이 추가되었습니다.');
   };
 
-  // 입상 기록 삭제 (관리자 전용)
   const handleDeleteAchievement = (achId) => {
     if (!isAdmin) return;
+    markEdited();
     setTeamData((prev) => ({
       ...prev,
       achievements: prev.achievements.filter((item) => item.id !== achId)
     }));
   };
 
-  // 새 갤러리 카드 추가 (관리자 또는 '포토' 호칭 보유자 가능)
   const handleAddPhoto = (e) => {
     e.preventDefault();
     if (!isPhotoUploader || !newPhotoCaption.trim()) return;
+    markEdited();
     setTeamData((prev) => ({
       ...prev,
       gallery: [
@@ -1426,10 +1484,60 @@ export default function App() {
     showToast('갤러리에 새 사진이 추가되었습니다.');
   };
 
-  // 관리자가 호칭 문구 설정 저장 ('팀장', '임원', '팀원', '포토')
+  const handleAddCustomImage = (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    markEdited();
+    setTeamData((prev) => ({
+      ...prev,
+      customImages: [
+        ...prev.customImages,
+        {
+          id: `cimg-${Date.now()}`,
+          title: newCustomImgTitle.trim() || '새 팀 이미지',
+          caption: newCustomImgCaption.trim() || '라이딩 스냅',
+          image:
+            newCustomImgUrl ||
+            'https://images.unsplash.com/photo-1571068316344-75bc76f77890?auto=format&fit=crop&w=900&q=80',
+          width: Number(newCustomImgWidth) || 280
+        }
+      ]
+    }));
+    setNewCustomImgTitle('');
+    setNewCustomImgCaption('');
+    setNewCustomImgUrl('');
+    showToast('새 이미지가 소개 영역에 추가되었습니다.');
+  };
+
+  const handleAddSponsor = (e) => {
+    e.preventDefault();
+    if (!isAdmin || !newSponsorName.trim()) return;
+    markEdited();
+    setTeamData((prev) => ({
+      ...prev,
+      sponsors: [
+        ...prev.sponsors,
+        {
+          id: `sp-${Date.now()}`,
+          name: newSponsorName.trim(),
+          tier: newSponsorTier.trim() || '공식 파트너',
+          logoImage: newSponsorLogo || '',
+          description: newSponsorDesc.trim() || '공식 후원 파트너사입니다.',
+          url: newSponsorUrl.trim() || 'https://example.com'
+        }
+      ]
+    }));
+    setNewSponsorName('');
+    setNewSponsorDesc('');
+    setNewSponsorUrl('https://example.com');
+    setNewSponsorLogo('');
+    showToast('새 스폰서가 추가되었습니다.');
+  };
+
   const handleSaveRoleTitles = (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
+    markEdited();
     const nextTitles = {
       leader: (roleTitleDraft.leader || '').trim() || DEFAULT_ROLE_TITLES.leader,
       executive: (roleTitleDraft.executive || '').trim() || DEFAULT_ROLE_TITLES.executive,
@@ -1441,7 +1549,6 @@ export default function App() {
     showToast('호칭 설정이 저장되었습니다.');
   };
 
-  // 앱 시작 팝업 설정 저장 (관리자 전용)
   const handleSaveStartupPopup = (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
@@ -1457,10 +1564,10 @@ export default function App() {
     showToast('앱 시작 팝업 설정이 저장되었습니다.');
   };
 
-  // 관리자가 개별 계정의 호칭(팀장/임원/팀원/포토) 변경
   const handleChangeMemberRoleTitle = (email, nextKey) => {
     if (!isAdmin || !email) return;
     const normalized = email.trim().toLowerCase();
+    markEdited();
     setMemberTitleMap((prev) => ({ ...prev, [normalized]: nextKey }));
     if (nextKey === 'leader' || nextKey === 'executive') {
       setAdminEmails((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
@@ -1474,24 +1581,23 @@ export default function App() {
     );
   };
 
-  // 내 닉네임 저장
   const handleSaveMyNickname = (e) => {
     if (e) e.preventDefault();
     if (!currentUser?.email) return;
     const trimmed = nicknameDraft.trim();
     if (!trimmed) return;
     const normalized = currentUser.email.trim().toLowerCase();
+    markEdited();
     setMemberNicknames((prev) => ({ ...prev, [normalized]: trimmed }));
     setShowNicknameModal(false);
     showToast(`닉네임이 '${trimmed}'(으)로 변경되었습니다.`);
   };
 
-  // 팀원 커뮤니티 새 글 등록
   const handleAddPost = (e) => {
     e.preventDefault();
     if (!isApprovedMember) return;
     if (!newPostTitle.trim() || !newPostContent.trim()) return;
-
+    markEdited();
     setMemberPosts((prev) => [
       {
         id: `post-${Date.now()}`,
@@ -1514,7 +1620,6 @@ export default function App() {
     safeGalleryPage * PHOTOS_PER_PAGE
   );
 
-  // 소개 섹션 렌더링 함수
   const renderAboutSection = (sectionKey) => {
     if (isHidden(`section-${sectionKey}`)) return null;
     const isCenter = teamData.heroAlign === 'center';
@@ -1864,12 +1969,13 @@ export default function App() {
                   {canInlineEdit && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        markEdited();
                         setTeamData((prev) => ({
                           ...prev,
                           customImages: prev.customImages.filter((item) => item.id !== cimg.id)
-                        }))
-                      }
+                        }));
+                      }}
                       className="absolute top-2 right-2 z-20 p-1.5 rounded-lg bg-slate-950/80 hover:bg-red-600 text-white cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1883,6 +1989,7 @@ export default function App() {
                         value: cimg.image,
                         maxDimension: 1200,
                         onSave: (val) => {
+                          markEdited();
                           setTeamData((prev) => ({
                             ...prev,
                             customImages: prev.customImages.map((item) =>
@@ -1901,28 +2008,30 @@ export default function App() {
                       <EditableText
                         value={cimg.title}
                         canEdit={canInlineEdit}
-                        onSave={(val) =>
+                        onSave={(val) => {
+                          markEdited();
                           setTeamData((prev) => ({
                             ...prev,
                             customImages: prev.customImages.map((item) =>
                               item.id === cimg.id ? { ...item, title: val } : item
                             )
-                          }))
-                        }
+                          }));
+                        }}
                       />
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       <EditableText
                         value={cimg.caption}
                         canEdit={canInlineEdit}
-                        onSave={(val) =>
+                        onSave={(val) => {
+                          markEdited();
                           setTeamData((prev) => ({
                             ...prev,
                             customImages: prev.customImages.map((item) =>
                               item.id === cimg.id ? { ...item, caption: val } : item
                             )
-                          }))
-                        }
+                          }));
+                        }}
                       />
                     </p>
                   </div>
@@ -1940,7 +2049,6 @@ export default function App() {
   return (
     <SafeRenderBoundary>
       <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
-        {/* 푸시 알림 테스트 배너 */}
         {pushBanner && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md">
             <div
@@ -1969,7 +2077,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 알림 토스트 */}
         {toastMsg && (
           <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-full shadow-xl text-xs font-bold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1977,7 +2084,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 상단 네비게이션 */}
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
           <div className="max-w-[1600px] mx-auto px-4 h-16 flex items-center justify-between gap-3">
             <button
@@ -2155,7 +2261,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 모바일 탭 메뉴 */}
           <div className="md:hidden flex items-center gap-1.5 px-4 py-2 overflow-x-auto border-t border-slate-100 bg-white">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -2178,7 +2283,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* 본문 + 관리자 비주얼 편집 패널 */}
         <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto">
           <main className="flex-1 px-4 sm:px-6 py-8 overflow-y-auto">
             <div className="max-w-5xl mx-auto space-y-6">
@@ -2271,6 +2375,7 @@ export default function App() {
                               value: item.image,
                               maxDimension: 900,
                               onSave: (val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   achievements: prev.achievements.map((a) =>
@@ -2297,14 +2402,15 @@ export default function App() {
                             <EditableText
                               value={item.rank}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   achievements: prev.achievements.map((a) =>
                                     a.id === item.id ? { ...a, rank: val } : a
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </span>
                           {isAdmin && (
@@ -2327,14 +2433,15 @@ export default function App() {
                             <EditableText
                               value={item.title}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   achievements: prev.achievements.map((a) =>
                                     a.id === item.id ? { ...a, title: val } : a
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </h3>
                           <p className="text-xs text-slate-500">
@@ -2342,14 +2449,15 @@ export default function App() {
                             <EditableText
                               value={item.rider}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   achievements: prev.achievements.map((a) =>
                                     a.id === item.id ? { ...a, rider: val } : a
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </p>
                         </div>
@@ -2421,7 +2529,6 @@ export default function App() {
                     </form>
                   )}
 
-                  {/* 모바일 갤러리 스타일 3열 그리드 (한 페이지당 20장) */}
                   <div className="bg-white rounded-3xl p-3 sm:p-5 border border-slate-200 shadow-xs space-y-5">
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5 sm:gap-3">
                       {paginatedGalleryPhotos.map((ph) => (
@@ -2434,6 +2541,7 @@ export default function App() {
                                 value: ph.image,
                                 maxDimension: 1000,
                                 onSave: (val) => {
+                                  markEdited();
                                   setTeamData((prev) => ({
                                     ...prev,
                                     gallery: prev.gallery.map((item) =>
@@ -2530,14 +2638,15 @@ export default function App() {
                             <EditableText
                               value={sp.tier}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   sponsors: prev.sponsors.map((s) =>
                                     s.id === sp.id ? { ...s, tier: val } : s
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </span>
                           {(sp.logoImage || canInlineEdit) && (
@@ -2550,6 +2659,7 @@ export default function App() {
                                   maxDimension: 500,
                                   allowClear: true,
                                   onSave: (val) => {
+                                    markEdited();
                                     setTeamData((prev) => ({
                                       ...prev,
                                       sponsors: prev.sponsors.map((s) =>
@@ -2558,6 +2668,7 @@ export default function App() {
                                     }));
                                   },
                                   onClear: () => {
+                                    markEdited();
                                     setTeamData((prev) => ({
                                       ...prev,
                                       sponsors: prev.sponsors.map((s) =>
@@ -2588,14 +2699,15 @@ export default function App() {
                             <EditableText
                               value={sp.name}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   sponsors: prev.sponsors.map((s) =>
                                     s.id === sp.id ? { ...s, name: val } : s
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </h3>
                           <div className="text-sm text-slate-600 leading-relaxed">
@@ -2604,14 +2716,15 @@ export default function App() {
                               multiline
                               value={sp.description}
                               canEdit={canInlineEdit}
-                              onSave={(val) =>
+                              onSave={(val) => {
+                                markEdited();
                                 setTeamData((prev) => ({
                                   ...prev,
                                   sponsors: prev.sponsors.map((s) =>
                                     s.id === sp.id ? { ...s, description: val } : s
                                   )
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </div>
                         </div>
@@ -2619,22 +2732,24 @@ export default function App() {
                           href={sp.url}
                           label={sp.name}
                           canEdit={canInlineEdit}
-                          onLabelSave={(nextName) =>
+                          onLabelSave={(nextName) => {
+                            markEdited();
                             setTeamData((prev) => ({
                               ...prev,
                               sponsors: prev.sponsors.map((s) =>
                                 s.id === sp.id ? { ...s, name: nextName } : s
                               )
-                            }))
-                          }
-                          onSave={(val) =>
+                            }));
+                          }}
+                          onSave={(val) => {
+                            markEdited();
                             setTeamData((prev) => ({
                               ...prev,
                               sponsors: prev.sponsors.map((s) =>
                                 s.id === sp.id ? { ...s, url: val } : s
                               )
-                            }))
-                          }
+                            }));
+                          }}
                           className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-800"
                         >
                           <span>{sp.name} 사이트 방문</span>
@@ -2754,24 +2869,26 @@ export default function App() {
                         <EditableText
                           value={teamData.weeklySurvey.deadline}
                           canEdit={canInlineEdit}
-                          onSave={(val) =>
+                          onSave={(val) => {
+                            markEdited();
                             setTeamData((prev) => ({
                               ...prev,
                               weeklySurvey: { ...prev.weeklySurvey, deadline: val }
-                            }))
-                          }
+                            }));
+                          }}
                         />
                       </div>
                       <p className="text-sm sm:text-base font-extrabold truncate">
                         <EditableText
                           value={teamData.weeklySurvey.title}
                           canEdit={canInlineEdit}
-                          onSave={(val) =>
+                          onSave={(val) => {
+                            markEdited();
                             setTeamData((prev) => ({
                               ...prev,
                               weeklySurvey: { ...prev.weeklySurvey, title: val }
-                            }))
-                          }
+                            }));
+                          }}
                         />
                       </p>
                     </div>
@@ -2779,12 +2896,13 @@ export default function App() {
                       href={teamData.weeklySurvey.url}
                       label="설문 참여하기"
                       canEdit={canInlineEdit}
-                      onSave={(val) =>
+                      onSave={(val) => {
+                        markEdited();
                         setTeamData((prev) => ({
                           ...prev,
                           weeklySurvey: { ...prev.weeklySurvey, url: val }
-                        }))
-                      }
+                        }));
+                      }}
                       className="px-4 py-2 rounded-xl bg-white text-slate-900 hover:bg-slate-50 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs shrink-0"
                     >
                       <span>설문 참여하기</span>
@@ -2899,9 +3017,9 @@ export default function App() {
             </div>
           </main>
 
-          {/* 관리자 비주얼 에디터 사이드바 */}
+          {/* 관리자 상세 편집 콘솔 사이드바 */}
           {isAdmin && isVisualEditorOpen && (
-            <aside className="w-full lg:w-[390px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 p-4 space-y-4 shrink-0">
+            <aside className="w-full lg:w-[410px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 p-4 space-y-4 shrink-0 text-xs">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">관리자 비주얼 에디터</h3>
@@ -2944,7 +3062,30 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              {/* 4개 편집 콘솔 탭 */}
+              <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl font-bold">
+                {[
+                  { id: 'design', label: '디자인' },
+                  { id: 'content', label: '콘텐츠' },
+                  { id: 'sections', label: '섹션' },
+                  { id: 'members', label: '멤버' }
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEditorTab(tab.id)}
+                    className={`py-1.5 rounded-lg transition cursor-pointer ${
+                      editorTab === tab.id
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setShowRoleModal(true)}
@@ -2960,6 +3101,340 @@ export default function App() {
                   시작 팝업 설정
                 </button>
               </div>
+
+              {editorTab === 'design' && (
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <p className="font-extrabold text-slate-800">브랜드 컬러 & 배너 정렬</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-bold text-slate-600">메인 컬러</label>
+                      <input
+                        type="color"
+                        value={primaryColor}
+                        onChange={(e) => updateField('primaryColor', e.target.value)}
+                        className="w-10 h-7 rounded cursor-pointer border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-bold text-slate-600">포인트 컬러</label>
+                      <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(e) => updateField('accentColor', e.target.value)}
+                        className="w-10 h-7 rounded cursor-pointer border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => updateField('heroAlign', 'center')}
+                        className={`py-1.5 rounded-lg font-bold border cursor-pointer ${
+                          teamData.heroAlign === 'center'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        가운데 정렬
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateField('heroAlign', 'left')}
+                        className={`py-1.5 rounded-lg font-bold border cursor-pointer ${
+                          teamData.heroAlign === 'left'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        왼쪽 정렬
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <ImageAssetField
+                      label="팀 로고 이미지 (선택)"
+                      value={teamData.logoImage}
+                      maxDimension={400}
+                      onChange={(val) => updateField('logoImage', val)}
+                      onClear={() => updateField('logoImage', '')}
+                    />
+                    <ImageAssetField
+                      label="메인 히어로 배너 사진"
+                      value={teamData.heroImage}
+                      maxDimension={1400}
+                      onChange={(val) => updateField('heroImage', val)}
+                      onClear={() => updateField('heroImage', INITIAL_TEAM_DATA.heroImage)}
+                    />
+                    <ImageAssetField
+                      label="팀 소개 대표 사진"
+                      value={teamData.aboutImage}
+                      maxDimension={1000}
+                      onChange={(val) => updateField('aboutImage', val)}
+                      onClear={() => updateField('aboutImage', '')}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editorTab === 'content' && (
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <p className="font-extrabold text-slate-800">주간 설문 배너 설정</p>
+                    <input
+                      type="text"
+                      value={teamData.weeklySurvey.title}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, title: e.target.value }
+                        }));
+                      }}
+                      placeholder="설문 제목"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={teamData.weeklySurvey.deadline}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, deadline: e.target.value }
+                        }));
+                      }}
+                      placeholder="마감 안내"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="url"
+                      value={teamData.weeklySurvey.url}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, url: e.target.value }
+                        }));
+                      }}
+                      placeholder="https://forms.google.com/..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+
+                  <form
+                    onSubmit={handleAddCustomImage}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">소개 추가 이미지 등록</p>
+                    <input
+                      type="text"
+                      value={newCustomImgTitle}
+                      onChange={(e) => setNewCustomImgTitle(e.target.value)}
+                      placeholder="이미지 제목"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newCustomImgCaption}
+                      onChange={(e) => setNewCustomImgCaption(e.target.value)}
+                      placeholder="설명 문구"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-bold">너비: {newCustomImgWidth}px</span>
+                      <input
+                        type="range"
+                        min={180}
+                        max={480}
+                        step={20}
+                        value={newCustomImgWidth}
+                        onChange={(e) => setNewCustomImgWidth(Number(e.target.value))}
+                        className="w-32 cursor-pointer"
+                      />
+                    </div>
+                    <ImageAssetField
+                      value={newCustomImgUrl}
+                      maxDimension={1000}
+                      onChange={setNewCustomImgUrl}
+                      onClear={() => setNewCustomImgUrl('')}
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      추가 이미지 등록
+                    </button>
+                  </form>
+
+                  <form
+                    onSubmit={handleAddSponsor}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">스폰서 추가</p>
+                    <input
+                      type="text"
+                      value={newSponsorName}
+                      onChange={(e) => setNewSponsorName(e.target.value)}
+                      placeholder="스폰서 이름"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newSponsorTier}
+                      onChange={(e) => setNewSponsorTier(e.target.value)}
+                      placeholder="후원 등급"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="url"
+                      value={newSponsorUrl}
+                      onChange={(e) => setNewSponsorUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <textarea
+                      rows={2}
+                      value={newSponsorDesc}
+                      onChange={(e) => setNewSponsorDesc(e.target.value)}
+                      placeholder="후원 설명"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <ImageAssetField
+                      value={newSponsorLogo}
+                      maxDimension={500}
+                      onChange={setNewSponsorLogo}
+                      onClear={() => setNewSponsorLogo('')}
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl text-white font-bold cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      스폰서 추가
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {editorTab === 'sections' && (
+                <div className="space-y-2 max-h-[68vh] overflow-y-auto pr-1">
+                  <p className="font-extrabold text-slate-800">소개 페이지 섹션 순서 & 표시</p>
+                  {teamData.aboutSectionOrder.map((secKey, idx) => {
+                    const hidden = isHidden(`section-${secKey}`);
+                    return (
+                      <div
+                        key={secKey}
+                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                      >
+                        <span className="font-bold text-slate-800 truncate">
+                          {idx + 1}. {SECTION_LABELS[secKey] || secKey}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSection(idx, -1)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === teamData.aboutSectionOrder.length - 1}
+                            onClick={() => moveSection(idx, 1)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleHiddenElement(`section-${secKey}`)}
+                            className={`p-1.5 rounded-lg border cursor-pointer ${
+                              hidden
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-white text-slate-700 border-slate-200'
+                            }`}
+                            title={hidden ? '섹션 보이기' : '섹션 숨기기'}
+                          >
+                            {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {editorTab === 'members' && (
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+                  <form
+                    onSubmit={handleAddMemberDirectly}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">승인 팀원 직접 등록</p>
+                    <input
+                      type="email"
+                      value={newMemberEmail}
+                      onChange={(e) => setNewMemberEmail(e.target.value)}
+                      placeholder="rider@gmail.com"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newMemberNickname}
+                      onChange={(e) => setNewMemberNickname(e.target.value)}
+                      placeholder="닉네임 (선택)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      팀원 승인 추가
+                    </button>
+                  </form>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <p className="font-extrabold text-slate-800">
+                      승인 대기 신청 ({accessRequests.length}건)
+                    </p>
+                    {accessRequests.length === 0 ? (
+                      <p className="text-slate-400">접수된 신청이 없습니다.</p>
+                    ) : (
+                      accessRequests.map((req) => (
+                        <div
+                          key={req.id}
+                          className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 truncate">{req.email}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                req.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}
+                            >
+                              {req.status === 'approved' ? '승인됨' : '대기중'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600">{req.note}</p>
+                          {req.status !== 'approved' && (
+                            <button
+                              type="button"
+                              onClick={() => handleApproveRequest(req)}
+                              className="w-full py-1.5 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>승인 처리</span>
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </aside>
           )}
         </div>
@@ -2981,12 +3456,13 @@ export default function App() {
                 <EditableText
                   value={teamData.footerInfo?.version || APP_VERSION}
                   canEdit={canInlineEdit}
-                  onSave={(val) =>
+                  onSave={(val) => {
+                    markEdited();
                     setTeamData((prev) => ({
                       ...prev,
                       footerInfo: { ...prev.footerInfo, version: val }
-                    }))
-                  }
+                    }));
+                  }}
                 />
               </span>
               <span className="text-slate-300">·</span>
@@ -2996,12 +3472,13 @@ export default function App() {
                   <EditableText
                     value={teamData.footerInfo?.leader || DEFAULT_TEAM_LEADER}
                     canEdit={canInlineEdit}
-                    onSave={(val) =>
+                    onSave={(val) => {
+                      markEdited();
                       setTeamData((prev) => ({
                         ...prev,
                         footerInfo: { ...prev.footerInfo, leader: val }
-                      }))
-                    }
+                      }));
+                    }}
                   />
                 </strong>
               </span>
@@ -3011,18 +3488,20 @@ export default function App() {
               href={teamData.footerInfo?.instagramUrl || DEFAULT_INSTAGRAM_URL}
               label={teamData.footerInfo?.instagramLabel || 'Instagram (@team._.kotmilyy)'}
               canEdit={canInlineEdit}
-              onLabelSave={(nextLabel) =>
+              onLabelSave={(nextLabel) => {
+                markEdited();
                 setTeamData((prev) => ({
                   ...prev,
                   footerInfo: { ...prev.footerInfo, instagramLabel: nextLabel }
-                }))
-              }
-              onSave={(nextUrl) =>
+                }));
+              }}
+              onSave={(nextUrl) => {
+                markEdited();
                 setTeamData((prev) => ({
                   ...prev,
                   footerInfo: { ...prev.footerInfo, instagramUrl: nextUrl }
-                }))
-              }
+                }));
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold transition"
             >
               <Camera className="w-3.5 h-3.5 text-pink-600" />
@@ -3032,7 +3511,6 @@ export default function App() {
           </div>
         </footer>
 
-        {/* 갤러리 사진 확대 라이트박스 모달 */}
         {selectedPhoto && (
           <div
             onClick={() => setSelectedPhoto(null)}
@@ -3078,7 +3556,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 직접 클릭 이미지 교체 모달 */}
         {imageEditorModal && (
           <div
             onClick={() => setImageEditorModal(null)}
@@ -3139,7 +3616,6 @@ export default function App() {
           </div>
         )}
 
-        {/* PWA 안내 모달 */}
         {showPwaGuide && (
           <div
             onClick={() => setShowPwaGuide(false)}
@@ -3174,7 +3650,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 관리자 전용 복구 키 설정 모달 */}
         {isAdmin && showRecoveryKeyModal && (
           <div
             onClick={() => setShowRecoveryKeyModal(false)}
@@ -3242,7 +3717,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 구글 로그인 모달 */}
         {showLoginModal && (
           <div
             onClick={() => setShowLoginModal(false)}
@@ -3279,7 +3753,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 호칭 설정 모달 (관리자) */}
         {showRoleModal && (
           <div
             onClick={() => setShowRoleModal(false)}
@@ -3354,7 +3827,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 닉네임 변경 모달 */}
         {showNicknameModal && (
           <div
             onClick={() => setShowNicknameModal(false)}
@@ -3402,7 +3874,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 앱 시작 팝업 설정 모달 (관리자) */}
         {showStartupPopupConfigModal && (
           <div
             onClick={() => setShowStartupPopupConfigModal(false)}
@@ -3471,7 +3942,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 앱 시작 안내 팝업 */}
         {showStartupPopupModal && teamData.startupPopup && (
           <div
             onClick={() => setShowStartupPopupModal(false)}
