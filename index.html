@@ -11,10 +11,36 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2313193b'/%3E%3Cpath d='M16 74 C15 52, 20 24, 28 24 C34 24, 44 41, 50 41 C56 41, 66 24, 72 24 C80 24, 85 52, 84 74 C82 77, 79 75, 78 68 C76 54, 72 45, 67 45 C61 45, 56 56, 50 56 C44 56, 39 45, 33 45 C28 45, 24 54, 22 68 C21 75, 18 77, 16 74 Z' fill='%23e2ad17'/%3E%3C/svg%3E"
     />
-    <link
-      rel="apple-touch-icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='40' fill='%2313193b'/%3E%3Cpath d='M29 133 C27 94, 36 43, 50 43 C61 43, 79 74, 90 74 C101 74, 119 43, 130 43 C144 43, 153 94, 151 133 C147 138, 142 135, 140 122 C137 97, 130 81, 121 81 C110 81, 101 101, 90 101 C79 101, 70 81, 59 81 C50 81, 43 97, 40 122 C38 135, 33 138, 29 133 Z' fill='%23e2ad17'/%3E%3C/svg%3E"
-    />
+    <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="" />
+    <script>
+      // iOS Safari는 SVG apple-touch-icon을 지원하지 않으므로 180x180 PNG 데이터 URL을 동적 생성해 연결합니다.
+      (function () {
+        try {
+          var canvas = document.createElement('canvas');
+          canvas.width = 180;
+          canvas.height = 180;
+          var ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          ctx.fillStyle = '#13193b';
+          ctx.fillRect(0, 0, 180, 180);
+
+          var pathData =
+            'M29 133 C27 94, 36 43, 50 43 C61 43, 79 74, 90 74 C101 74, 119 43, 130 43 C144 43, 153 94, 151 133 C147 138, 142 135, 140 122 C137 97, 130 81, 121 81 C110 81, 101 101, 90 101 C79 101, 70 81, 59 81 C50 81, 43 97, 40 122 C38 135, 33 138, 29 133 Z';
+          var mPath = new Path2D(pathData);
+          ctx.fillStyle = '#e2ad17';
+          ctx.fill(mPath);
+
+          var pngUrl = canvas.toDataURL('image/png');
+          var linkEl = document.getElementById('apple-touch-icon-link');
+          if (linkEl && pngUrl) {
+            linkEl.setAttribute('href', pngUrl);
+          }
+        } catch (e) {
+          // 캔버스 생성 실패 시 기본 동작 유지
+        }
+      })();
+    </script>
     <title>team kotmily</title>
   </head>
   <body>
