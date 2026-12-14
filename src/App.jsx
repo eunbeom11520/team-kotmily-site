@@ -51,6 +51,11 @@ import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 // 기본 관리자 및 팀 샘플 데이터
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
+const DEFAULT_ROLE_TITLES = {
+  leader: '팀장',
+  executive: '임원',
+  member: '팀원'
+};
 
 const COLOR_PRESETS = [
   { name: '일렉트릭 블루', hex: '#2563eb' },
@@ -603,6 +608,26 @@ export default function App() {
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [newMemberNickname, setNewMemberNickname] = useState('');
   const [newAdminNickname, setNewAdminNickname] = useState('');
+  const [newAdminRoleKey, setNewAdminRoleKey] = useState('leader'); // 'leader' | 'executive'
+  const [roleTitles, setRoleTitles] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_role_titles_v1');
+      if (!saved) return DEFAULT_ROLE_TITLES;
+      return { ...DEFAULT_ROLE_TITLES, ...JSON.parse(saved) };
+    } catch {
+      return DEFAULT_ROLE_TITLES;
+    }
+  });
+  const [memberTitleMap, setMemberTitleMap] = useState(() => {
+    try {
+      const saved = localStorage.getItem('team_velo_member_title_map_v1');
+      if (!saved) return { [DEFAULT_ADMIN_EMAIL]: 'leader' };
+      return { [DEFAULT_ADMIN_EMAIL]: 'leader', ...JSON.parse(saved) };
+    } catch {
+      return { [DEFAULT_ADMIN_EMAIL]: 'leader' };
+    }
+  });
+  const [roleTitleDraft, setRoleTitleDraft] = useState(DEFAULT_ROLE_TITLES);
 
   // 비주얼 편집기 패널 & 직접 클릭 편집 모드 상태
   const [isVisualEditorOpen, setIsVisualEditorOpen] = useState(true);
@@ -710,6 +735,26 @@ export default function App() {
     ? getDisplayName(currentUser.email, currentUser.nickname)
     : '';
 
+  const getRoleTitleForEmail = (email, fallbackRole = '') => {
+    const normalized = (email || '').trim().toLowerCase();
+    const assignedKey = memberTitleMap[normalized];
+    if (assignedKey === 'leader') return roleTitles.leader || DEFAULT_ROLE_TITLES.leader;
+    if (assignedKey === 'executive') return roleTitles.executive || DEFAULT_ROLE_TITLES.executive;
+    if (assignedKey === 'member') return roleTitles.member || DEFAULT_ROLE_TITLES.member;
+    if (fallbackRole === 'admin' || adminEmails.includes(normalized)) {
+      return roleTitles.leader || DEFAULT_ROLE_TITLES.leader;
+    }
+    return roleTitles.member || DEFAULT_ROLE_TITLES.member;
+  };
+
+  useEffect(() => {
+    setRoleTitleDraft({
+      leader: roleTitles.leader || DEFAULT_ROLE_TITLES.leader,
+      executive: roleTitles.executive || DEFAULT_ROLE_TITLES.executive,
+      member: roleTitles.member || DEFAULT_ROLE_TITLES.member
+    });
+  }, [roleTitles]);
+
   useEffect(() => {
     if (currentUser?.email) {
       setNicknameDraft(getDisplayName(currentUser.email, currentUser.nickname));
@@ -773,6 +818,12 @@ export default function App() {
             }
             if (data.memberNicknames && typeof data.memberNicknames === 'object') {
               setMemberNicknames((prev) => ({ ...prev, ...data.memberNicknames }));
+            }
+            if (data.roleTitles && typeof data.roleTitles === 'object') {
+              setRoleTitles((prev) => ({ ...prev, ...data.roleTitles }));
+            }
+            if (data.memberTitleMap && typeof data.memberTitleMap === 'object') {
+              setMemberTitleMap((prev) => ({ ...prev, ...data.memberTitleMap }));
             }
             if (Array.isArray(data.accessRequests)) {
               setAccessRequests(data.accessRequests);
@@ -838,6 +889,8 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
+      localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
+      localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
     } catch {
       // 저장 용량 초과 무시
     }
@@ -856,6 +909,8 @@ export default function App() {
             adminEmails,
             approvedMembers,
             memberNicknames,
+            roleTitles,
+            memberTitleMap,
             accessRequests,
             memberPosts
           },
@@ -872,6 +927,8 @@ export default function App() {
     adminEmails,
     approvedMembers,
     memberNicknames,
+    roleTitles,
+    memberTitleMap,
     accessRequests,
     memberPosts,
     firebaseAuthState.enabled,
@@ -1228,12 +1285,16 @@ export default function App() {
     if (newMemberNickname.trim()) {
       setMemberNicknames((prev) => ({ ...prev, [normalized]: newMemberNickname.trim() }));
     }
+    setMemberTitleMap((prev) => ({
+      ...prev,
+      [normalized]: prev[normalized] || 'member'
+    }));
     if (!approvedMembers.includes(normalized)) {
       setApprovedMembers((prev) => [...prev, normalized]);
     }
     setNewMemberEmail('');
     setNewMemberNickname('');
-    showToast('팀원 닉네임이 등록되었습니다.');
+    showToast(`${roleTitles.member || '팀원'} 닉네임이 등록되었습니다.`);
   };
 
   // 팀원 이메일 삭제 (관리자 전용, 관리자는 유지)
@@ -1251,13 +1312,43 @@ export default function App() {
     if (newAdminNickname.trim()) {
       setMemberNicknames((prev) => ({ ...prev, [normalized]: newAdminNickname.trim() }));
     }
+    const assignedRoleKey = newAdminRoleKey === 'executive' ? 'executive' : 'leader';
+    setMemberTitleMap((prev) => ({ ...prev, [normalized]: assignedRoleKey }));
     if (!adminEmails.includes(normalized)) {
       setAdminEmails((prev) => [...prev, normalized]);
     }
     setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
     setNewAdminEmail('');
     setNewAdminNickname('');
-    showToast('관리자 닉네임이 등록되었습니다.');
+    showToast(`${roleTitles[assignedRoleKey] || '임원'} 계정이 등록되었습니다.`);
+  };
+
+  // 관리자가 호칭 문구 설정 저장
+  const handleSaveRoleTitles = (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const nextTitles = {
+      leader: (roleTitleDraft.leader || '').trim() || DEFAULT_ROLE_TITLES.leader,
+      executive: (roleTitleDraft.executive || '').trim() || DEFAULT_ROLE_TITLES.executive,
+      member: (roleTitleDraft.member || '').trim() || DEFAULT_ROLE_TITLES.member
+    };
+    setRoleTitles(nextTitles);
+    showToast('호칭 설정이 저장되었습니다.');
+  };
+
+  // 관리자가 개별 계정의 호칭(팀장/임원/팀원) 변경
+  const handleChangeMemberRoleTitle = (email, nextKey) => {
+    if (!isAdmin || !email) return;
+    const normalized = email.trim().toLowerCase();
+    setMemberTitleMap((prev) => ({ ...prev, [normalized]: nextKey }));
+    if (nextKey === 'leader' || nextKey === 'executive') {
+      setAdminEmails((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+      setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    } else if (normalized !== DEFAULT_ADMIN_EMAIL) {
+      setAdminEmails((prev) => prev.filter((item) => item !== normalized));
+      setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    }
+    showToast(`${getDisplayName(normalized)} 님의 호칭이 '${roleTitles[nextKey]}'(으)로 설정되었습니다.`);
   };
 
   // 내 닉네임 저장
@@ -1871,11 +1962,9 @@ export default function App() {
                   <span className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>
-                      {currentUser.role === 'admin'
-                        ? '관리자'
-                        : currentUser.role === 'member'
-                        ? '팀원'
-                        : '미승인 계정'}{' '}
+                      {currentUser.role === 'guest'
+                        ? '미승인 계정'
+                        : getRoleTitleForEmail(currentUser.email, currentUser.role)}{' '}
                       · {currentUserDisplayName}
                     </span>
                   </span>
@@ -2545,6 +2634,75 @@ export default function App() {
 
                       {isAdmin && (
                         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                          {/* 관리자 호칭 문구 및 계정별 호칭 설정 */}
+                          <form
+                            onSubmit={handleSaveRoleTitles}
+                            className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <p className="text-xs font-extrabold text-slate-900">
+                                호칭 설정 ({roleTitles.leader} · {roleTitles.executive} ·{' '}
+                                {roleTitles.member})
+                              </p>
+                              <button
+                                type="submit"
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                호칭 저장
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                                  리더 호칭
+                                </label>
+                                <input
+                                  type="text"
+                                  value={roleTitleDraft.leader}
+                                  onChange={(e) =>
+                                    setRoleTitleDraft((prev) => ({
+                                      ...prev,
+                                      leader: e.target.value
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                                  운영진 호칭
+                                </label>
+                                <input
+                                  type="text"
+                                  value={roleTitleDraft.executive}
+                                  onChange={(e) =>
+                                    setRoleTitleDraft((prev) => ({
+                                      ...prev,
+                                      executive: e.target.value
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                                  일반 멤버 호칭
+                                </label>
+                                <input
+                                  type="text"
+                                  value={roleTitleDraft.member}
+                                  onChange={(e) =>
+                                    setRoleTitleDraft((prev) => ({
+                                      ...prev,
+                                      member: e.target.value
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold"
+                                />
+                              </div>
+                            </div>
+                          </form>
+
                           {/* 미승인 계정의 승인 요청 목록 */}
                           <div className="space-y-2">
                             <p className="text-xs font-extrabold text-slate-800">
@@ -2606,28 +2764,37 @@ export default function App() {
                             className="space-y-2 pt-3 border-t border-slate-200"
                           >
                             <p className="text-xs font-extrabold text-slate-800">
-                              관리자 계정 및 닉네임 관리 (현재 {adminEmails.length}명)
+                              {roleTitles.leader}/{roleTitles.executive} 계정 및 닉네임 관리 (현재{' '}
+                              {adminEmails.length}명)
                             </p>
                             <div className="flex flex-col sm:flex-row gap-2">
+                              <select
+                                value={newAdminRoleKey}
+                                onChange={(e) => setNewAdminRoleKey(e.target.value)}
+                                className="sm:w-28 px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                              >
+                                <option value="leader">{roleTitles.leader}</option>
+                                <option value="executive">{roleTitles.executive}</option>
+                              </select>
                               <input
                                 type="text"
                                 value={newAdminNickname}
                                 onChange={(e) => setNewAdminNickname(e.target.value)}
-                                placeholder="관리자 닉네임"
-                                className="sm:w-36 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                                placeholder="닉네임"
+                                className="sm:w-32 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                               />
                               <input
                                 type="email"
                                 value={newAdminEmail}
                                 onChange={(e) => setNewAdminEmail(e.target.value)}
-                                placeholder="추가할 관리자 구글 이메일 입력"
+                                placeholder="구글 이메일 입력"
                                 className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                               />
                               <button
                                 type="submit"
                                 className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer shrink-0"
                               >
-                                관리자 추가
+                                등록
                               </button>
                             </div>
                             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -2636,12 +2803,14 @@ export default function App() {
                                   key={email}
                                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950"
                                 >
-                                  <span>{getDisplayName(email)}</span>
+                                  <span>
+                                    [{getRoleTitleForEmail(email, 'admin')}] {getDisplayName(email)}
+                                  </span>
                                   {email !== DEFAULT_ADMIN_EMAIL && adminEmails.length > 1 && (
                                     <button
                                       type="button"
                                       onClick={() => handleRemoveAdminEmail(email)}
-                                      title="관리자 권한 삭제"
+                                      title="권한 삭제"
                                       className="text-amber-700 hover:text-red-600 cursor-pointer"
                                     >
                                       <Trash2 className="w-3 h-3" />
@@ -2658,49 +2827,65 @@ export default function App() {
                             className="space-y-2 pt-3 border-t border-slate-200"
                           >
                             <p className="text-xs font-extrabold text-slate-800">
-                              승인된 팀원 닉네임 관리 (현재 {approvedMembers.length}명)
+                              전체 멤버 호칭 지정 및 관리 (현재 {approvedMembers.length}명)
                             </p>
                             <div className="flex flex-col sm:flex-row gap-2">
                               <input
                                 type="text"
                                 value={newMemberNickname}
                                 onChange={(e) => setNewMemberNickname(e.target.value)}
-                                placeholder="팀원 닉네임"
+                                placeholder={`${roleTitles.member} 닉네임`}
                                 className="sm:w-36 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                               />
                               <input
                                 type="email"
                                 value={newMemberEmail}
                                 onChange={(e) => setNewMemberEmail(e.target.value)}
-                                placeholder="추가할 팀원 구글 이메일 입력"
+                                placeholder={`추가할 ${roleTitles.member} 구글 이메일 입력`}
                                 className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                               />
                               <button
                                 type="submit"
                                 className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer shrink-0"
                               >
-                                팀원 추가
+                                {roleTitles.member} 추가
                               </button>
                             </div>
                             <div className="flex flex-wrap gap-1.5 pt-1">
-                              {approvedMembers.map((email) => (
-                                <span
-                                  key={email}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
-                                >
-                                  <span>{getDisplayName(email)}</span>
-                                  {!adminEmails.includes(email) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveApprovedMember(email)}
-                                      title="팀원 명단에서 삭제"
-                                      className="text-slate-400 hover:text-red-600 cursor-pointer"
+                              {approvedMembers.map((email) => {
+                                const currentTitleKey =
+                                  memberTitleMap[email] ||
+                                  (adminEmails.includes(email) ? 'leader' : 'member');
+                                return (
+                                  <span
+                                    key={email}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
+                                  >
+                                    <span>{getDisplayName(email)}</span>
+                                    <select
+                                      value={currentTitleKey}
+                                      onChange={(e) =>
+                                        handleChangeMemberRoleTitle(email, e.target.value)
+                                      }
+                                      className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-800 cursor-pointer"
                                     >
-                                      <Trash2 className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </span>
-                              ))}
+                                      <option value="leader">{roleTitles.leader}</option>
+                                      <option value="executive">{roleTitles.executive}</option>
+                                      <option value="member">{roleTitles.member}</option>
+                                    </select>
+                                    {!adminEmails.includes(email) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveApprovedMember(email)}
+                                        title="명단에서 삭제"
+                                        className="text-slate-400 hover:text-red-600 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                );
+                              })}
                             </div>
                           </form>
                         </div>
@@ -2737,7 +2922,7 @@ export default function App() {
                           >
                             <div className="flex items-center justify-between text-xs text-slate-400">
                               <span className="font-bold text-slate-600">
-                                {getDisplayName(post.authorEmail, post.author)}
+                                [{getRoleTitleForEmail(post.authorEmail)}] {getDisplayName(post.authorEmail, post.author)}
                               </span>
                               <span>{post.date}</span>
                             </div>
@@ -3107,6 +3292,50 @@ export default function App() {
 
                 {editorTab === 'members' && (
                   <div className="space-y-4">
+                    <form
+                      onSubmit={handleSaveRoleTitles}
+                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <p className="font-extrabold text-slate-900">호칭 문구 설정</p>
+                        <button
+                          type="submit"
+                          className="px-2 py-1 rounded bg-slate-900 text-white font-bold text-[10px] cursor-pointer"
+                        >
+                          저장
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <input
+                          type="text"
+                          value={roleTitleDraft.leader}
+                          onChange={(e) =>
+                            setRoleTitleDraft((prev) => ({ ...prev, leader: e.target.value }))
+                          }
+                          placeholder="팀장"
+                          className="px-2 py-1 rounded border border-slate-300 bg-white font-bold"
+                        />
+                        <input
+                          type="text"
+                          value={roleTitleDraft.executive}
+                          onChange={(e) =>
+                            setRoleTitleDraft((prev) => ({ ...prev, executive: e.target.value }))
+                          }
+                          placeholder="임원"
+                          className="px-2 py-1 rounded border border-slate-300 bg-white font-bold"
+                        />
+                        <input
+                          type="text"
+                          value={roleTitleDraft.member}
+                          onChange={(e) =>
+                            setRoleTitleDraft((prev) => ({ ...prev, member: e.target.value }))
+                          }
+                          placeholder="팀원"
+                          className="px-2 py-1 rounded border border-slate-300 bg-white font-bold"
+                        />
+                      </div>
+                    </form>
+
                     <div className="space-y-2">
                       <p className="font-extrabold text-slate-900">
                         승인 요청함 ({accessRequests.length}건)
@@ -3145,22 +3374,30 @@ export default function App() {
 
                     <form onSubmit={handleAddAdminEmail} className="space-y-1.5 pt-2 border-t">
                       <p className="font-extrabold text-slate-900">
-                        관리자 닉네임 관리 ({adminEmails.length}명)
+                        {roleTitles.leader}/{roleTitles.executive} 닉네임 관리 ({adminEmails.length}명)
                       </p>
                       <div className="flex gap-1.5">
+                        <select
+                          value={newAdminRoleKey}
+                          onChange={(e) => setNewAdminRoleKey(e.target.value)}
+                          className="px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
+                        >
+                          <option value="leader">{roleTitles.leader}</option>
+                          <option value="executive">{roleTitles.executive}</option>
+                        </select>
                         <input
                           type="text"
                           value={newAdminNickname}
                           onChange={(e) => setNewAdminNickname(e.target.value)}
                           placeholder="닉네임"
-                          className="w-24 px-2 py-1.5 rounded-lg border border-slate-300"
+                          className="w-20 px-2 py-1.5 rounded-lg border border-slate-300"
                         />
                         <input
                           type="email"
                           value={newAdminEmail}
                           onChange={(e) => setNewAdminEmail(e.target.value)}
-                          placeholder="관리자 이메일"
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300"
+                          placeholder="이메일"
+                          className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300"
                         />
                         <button
                           type="submit"
@@ -3175,7 +3412,9 @@ export default function App() {
                             key={email}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold"
                           >
-                            <span>{getDisplayName(email)}</span>
+                            <span>
+                              [{getRoleTitleForEmail(email, 'admin')}] {getDisplayName(email)}
+                            </span>
                             {email !== DEFAULT_ADMIN_EMAIL && adminEmails.length > 1 && (
                               <button
                                 type="button"
@@ -3192,7 +3431,7 @@ export default function App() {
 
                     <form onSubmit={handleAddApprovedMember} className="space-y-1.5 pt-2 border-t">
                       <p className="font-extrabold text-slate-900">
-                        승인된 팀원 닉네임 ({approvedMembers.length}명)
+                        멤버 호칭 지정 ({approvedMembers.length}명)
                       </p>
                       <div className="flex gap-1.5">
                         <input
@@ -3206,7 +3445,7 @@ export default function App() {
                           type="email"
                           value={newMemberEmail}
                           onChange={(e) => setNewMemberEmail(e.target.value)}
-                          placeholder="팀원 이메일"
+                          placeholder={`${roleTitles.member} 이메일`}
                           className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300"
                         />
                         <button
@@ -3217,23 +3456,39 @@ export default function App() {
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {approvedMembers.map((email) => (
-                          <span
-                            key={email}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold"
-                          >
-                            <span>{getDisplayName(email)}</span>
-                            {!adminEmails.includes(email) && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveApprovedMember(email)}
-                                className="text-red-600 cursor-pointer"
+                        {approvedMembers.map((email) => {
+                          const currentTitleKey =
+                            memberTitleMap[email] ||
+                            (adminEmails.includes(email) ? 'leader' : 'member');
+                          return (
+                            <span
+                              key={email}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold"
+                            >
+                              <span>{getDisplayName(email)}</span>
+                              <select
+                                value={currentTitleKey}
+                                onChange={(e) =>
+                                  handleChangeMemberRoleTitle(email, e.target.value)
+                                }
+                                className="px-1 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-bold cursor-pointer"
                               >
-                                ×
-                              </button>
-                            )}
-                          </span>
-                        ))}
+                                <option value="leader">{roleTitles.leader}</option>
+                                <option value="executive">{roleTitles.executive}</option>
+                                <option value="member">{roleTitles.member}</option>
+                              </select>
+                              {!adminEmails.includes(email) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveApprovedMember(email)}
+                                  className="text-red-600 cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
                       </div>
                     </form>
                   </div>
