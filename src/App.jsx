@@ -41,7 +41,7 @@ import {
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
-import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
@@ -1165,7 +1165,7 @@ export default function App() {
     isDirtyRef.current = true;
   };
 
-  const handleApplyRecoveryKey = (e) => {
+  const handleApplyRecoveryKey = async (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
     const cleaned = (recoveryKeyDraft || '')
@@ -1177,11 +1177,63 @@ export default function App() {
       setSaveStatus('error');
       return;
     }
+
     setRecoveryKey(cleaned);
     setRecoveryKeyDraft(cleaned);
+    try {
+      localStorage.setItem(STORAGE_SAVE_KEY_NAME, cleaned);
+    } catch {
+      // 스토리지 오류 무시
+    }
+
+    if (firebaseAuthState.enabled && firebaseAuthState.db) {
+      try {
+        const backupRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${cleaned}`);
+        const snap = await getDoc(backupRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.teamData) {
+            setTeamData((prev) => ({ ...prev, ...data.teamData }));
+          }
+          if (Array.isArray(data.adminEmails) && data.adminEmails.length > 0) {
+            setAdminEmails(Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.adminEmails])));
+          }
+          if (Array.isArray(data.approvedMembers) && data.approvedMembers.length > 0) {
+            setApprovedMembers(
+              Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.approvedMembers]))
+            );
+          }
+          if (data.memberNicknames && typeof data.memberNicknames === 'object') {
+            setMemberNicknames((prev) => ({ ...prev, ...data.memberNicknames }));
+          }
+          if (data.roleTitles && typeof data.roleTitles === 'object') {
+            setRoleTitles((prev) => ({ ...prev, ...data.roleTitles }));
+          }
+          if (data.memberTitleMap && typeof data.memberTitleMap === 'object') {
+            setMemberTitleMap((prev) => ({ ...prev, ...data.memberTitleMap }));
+          }
+          if (Array.isArray(data.accessRequests)) {
+            setAccessRequests(data.accessRequests);
+          }
+          if (Array.isArray(data.memberPosts)) {
+            setMemberPosts(data.memberPosts);
+          }
+          isDirtyRef.current = false;
+          setShowRecoveryKeyModal(false);
+          setSaveErrorDetail('');
+          showToast(`복구 키 [${cleaned}]의 백업 데이터를 불러왔습니다. [저장]을 누르면 공용 화면에도 반영됩니다.`);
+          return;
+        }
+      } catch (err) {
+        setSaveErrorDetail(err?.message || '복구 키 백업 문서를 불러오지 못했습니다.');
+        setSaveStatus('error');
+        return;
+      }
+    }
+
     setShowRecoveryKeyModal(false);
     setSaveErrorDetail('');
-    showToast(`관리자 복구 키 [${cleaned}]가 적용되었습니다.`);
+    showToast(`새 복구 키 [${cleaned}]가 설정되었습니다. [저장] 버튼을 누르면 이 키로 백업됩니다.`);
   };
 
   const handleRegenerateRecoveryKey = () => {
