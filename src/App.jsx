@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bike,
   Trophy,
@@ -30,7 +30,10 @@ import {
   ArrowUp,
   ArrowDown,
   EyeOff,
-  UserCheck
+  UserCheck,
+  Bell,
+  Clock,
+  AlertTriangle
 } from 'lucide-react';
 import { initializeApp, getApps } from 'firebase/app';
 import {
@@ -46,6 +49,12 @@ import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
 const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
+const STORAGE_FULL_DATA_KEY = 'team_velo_full_data_v1';
+const STORAGE_ROLE_TITLES_KEY = 'team_velo_role_titles_v1';
+const STORAGE_MEMBER_TITLE_MAP_KEY = 'team_velo_member_title_map_v1';
+const STORAGE_NOTIFICATIONS_KEY = 'team_velo_notifications_v1';
+const STORAGE_AUTO_NOTIF_KEY = 'team_velo_auto_notif_v1';
+
 const DEFAULT_ROLE_TITLES = {
   leader: '팀장',
   executive: '임원',
@@ -53,11 +62,18 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.5.0';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
+const DEFAULT_AUTO_NOTIF_RULES = {
+  onNewPost: true,
+  onNewAchievement: true,
+  onNewGallery: true,
+  onAccessApproved: true,
+  targetAudience: 'all' // 'all' | 'members' | 'admins'
+};
 
-// 첨부된 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
+// 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
 function KotmilyBrandMark({ className = 'w-10 h-10 rounded-xl' }) {
   return (
     <span
@@ -244,7 +260,8 @@ const INITIAL_TEAM_DATA = {
   }
 };
 
-const readImageFileAsDataUrl = (file, maxDimension = 1200) =>
+// 대용량 이미지로 인한 스토리지/문서 초과를 줄이기 위해 압축 기준을 보수적으로 설정합니다.
+const readImageFileAsDataUrl = (file, maxDimension = 900) =>
   new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
       reject(new Error('이미지 파일만 업로드할 수 있습니다.'));
@@ -254,23 +271,28 @@ const readImageFileAsDataUrl = (file, maxDimension = 1200) =>
     reader.onload = (event) => {
       const img = new window.Image();
       img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
+        try {
+          let { width, height } = img;
+          if (width > maxDimension || height > maxDimension) {
+            if (width > height) {
+              height = Math.round((height * maxDimension) / width);
+              width = maxDimension;
+            } else {
+              width = Math.round((width * maxDimension) / height);
+              height = maxDimension;
+            }
           }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const quality = outputType === 'image/jpeg' ? 0.78 : 0.9;
+          resolve(canvas.toDataURL(outputType, quality));
+        } catch {
+          resolve(event.target.result);
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        resolve(canvas.toDataURL(outputType, 0.85));
       };
       img.onerror = () => resolve(event.target.result);
       img.src = event.target.result;
@@ -377,8 +399,9 @@ function ImageAssetField({
   value,
   onChange,
   onClear,
-  maxDimension = 1200,
-  placeholder = 'https://... 또는 파일 선택'
+  maxDimension = 900,
+  placeholder = 'https://... 또는 파일 선택',
+  onError
 }) {
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -386,8 +409,8 @@ function ImageAssetField({
     try {
       const dataUrl = await readImageFileAsDataUrl(file, maxDimension);
       onChange(dataUrl);
-    } catch {
-      // 이미지 외 파일 무시
+    } catch (err) {
+      onError?.(err?.message || '이미지를 불러오지 못했습니다.');
     }
     e.target.value = '';
   };
@@ -651,6 +674,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('about');
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [galleryPage, setGalleryPage] = useState(1);
+  const [galleryCategoryFilter, setGalleryCategoryFilter] = useState('전체');
   const [joinSubmitted, setJoinSubmitted] = useState(false);
 
   const [firebaseAuthState, setFirebaseAuthState] = useState({
@@ -668,7 +692,10 @@ export default function App() {
   const [recoveryKeyDraft, setRecoveryKeyDraft] = useState('');
   const [showRecoveryKeyModal, setShowRecoveryKeyModal] = useState(false);
   const [saveRequestSeq, setSaveRequestSeq] = useState(0);
-  const isDirtyRef = React.useRef(false);
+
+  const isDirtyRef = useRef(false);
+  const toastTimerRef = useRef(null);
+  const lastAutoNotifSignatureRef = useRef('');
 
   const [currentUser, setCurrentUser] = useState(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -685,7 +712,7 @@ export default function App() {
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [roleTitles, setRoleTitles] = useState(() => {
     try {
-      const saved = localStorage.getItem('team_velo_role_titles_v1');
+      const saved = localStorage.getItem(STORAGE_ROLE_TITLES_KEY);
       if (!saved) return DEFAULT_ROLE_TITLES;
       return { ...DEFAULT_ROLE_TITLES, ...JSON.parse(saved) };
     } catch {
@@ -694,7 +721,7 @@ export default function App() {
   });
   const [memberTitleMap, setMemberTitleMap] = useState(() => {
     try {
-      const saved = localStorage.getItem('team_velo_member_title_map_v1');
+      const saved = localStorage.getItem(STORAGE_MEMBER_TITLE_MAP_KEY);
       if (!saved) return { [DEFAULT_ADMIN_EMAIL]: 'leader' };
       return { [DEFAULT_ADMIN_EMAIL]: 'leader', ...JSON.parse(saved) };
     } catch {
@@ -702,6 +729,16 @@ export default function App() {
     }
   });
   const [roleTitleDraft, setRoleTitleDraft] = useState(DEFAULT_ROLE_TITLES);
+
+  // 최신 권한/명단 목록을 Auth 콜백에서도 안전하게 참조하기 위한 ref 동기화
+  const adminEmailsRef = useRef(adminEmails);
+  const approvedMembersRef = useRef(approvedMembers);
+  useEffect(() => {
+    adminEmailsRef.current = adminEmails;
+  }, [adminEmails]);
+  useEffect(() => {
+    approvedMembersRef.current = approvedMembers;
+  }, [approvedMembers]);
 
   // 상세 편집 콘솔 상태 ('design' | 'content' | 'sections' | 'members')
   const [isVisualEditorOpen, setIsVisualEditorOpen] = useState(true);
@@ -711,6 +748,37 @@ export default function App() {
   const [showPwaGuide, setShowPwaGuide] = useState(false);
   const [pushBanner, setPushBanner] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  // 웹앱 알림 발송 창 & 히스토리/자동 규칙 상태
+  const [showNotifModal, setShowNotifModal] = useState(false);
+  const [notifModalTab, setNotifModalTab] = useState('manual'); // 'manual' | 'auto' | 'history'
+  const [manualNotifForm, setManualNotifForm] = useState({
+    title: '',
+    body: '',
+    targetAudience: 'all', // 'all' | 'members' | 'admins'
+    targetTab: 'members',
+    badge: 'MANUAL PUSH',
+    showBannerNow: true
+  });
+  const [autoNotifRules, setAutoNotifRules] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_AUTO_NOTIF_KEY);
+      if (!saved) return DEFAULT_AUTO_NOTIF_RULES;
+      return { ...DEFAULT_AUTO_NOTIF_RULES, ...JSON.parse(saved) };
+    } catch {
+      return DEFAULT_AUTO_NOTIF_RULES;
+    }
+  });
+  const [notificationHistory, setNotificationHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_NOTIFICATIONS_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   // 새 요소 추가 입력 상태
   const [newCustomImgTitle, setNewCustomImgTitle] = useState('');
@@ -732,7 +800,7 @@ export default function App() {
   const [memberPosts, setMemberPosts] = useState([
     {
       id: 'post-1',
-      author: '팀장 은범',
+      author: DEFAULT_TEAM_LEADER,
       authorEmail: DEFAULT_ADMIN_EMAIL,
       title: '이번 주 토요일 정기 라이딩 집결 공지',
       content: '오전 7시 한강 반포지구 집결, 평속 28~30km/h 그룹으로 진행합니다.',
@@ -741,10 +809,11 @@ export default function App() {
   ]);
   const [newPostTitle, setNewPostTitle] = useState('');
   const [newPostContent, setNewPostContent] = useState('');
+  const [pendingDeletePostId, setPendingDeletePostId] = useState(null);
 
   const [teamData, setTeamData] = useState(() => {
     try {
-      const saved = localStorage.getItem('team_velo_full_data_v1');
+      const saved = localStorage.getItem(STORAGE_FULL_DATA_KEY);
       if (!saved) return INITIAL_TEAM_DATA;
       const parsed = JSON.parse(saved);
       return {
@@ -794,6 +863,22 @@ export default function App() {
     }
   }, [teamData.teamName]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (msg) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastMsg(msg);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2800);
+  };
+
   const isAdmin = currentUser?.role === 'admin';
   const currentRoleKey = currentUser?.email
     ? memberTitleMap[currentUser.email.trim().toLowerCase()] ||
@@ -805,6 +890,75 @@ export default function App() {
   const canInlineEdit = isAdmin && inlineEditEnabled;
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
+
+  const markEdited = () => {
+    isDirtyRef.current = true;
+  };
+
+  // 현재 사용자에게 해당 알림 대상(targetAudience)이 맞는지 판별
+  const matchesAudience = (targetAudience = 'all') => {
+    if (targetAudience === 'all') return true;
+    if (targetAudience === 'admins') return isAdmin;
+    if (targetAudience === 'members') return isApprovedMember;
+    return true;
+  };
+
+  // 웹앱 알림 발송(수동/자동 공용)
+  const dispatchWebAppNotification = ({
+    title,
+    body,
+    mode = 'manual', // 'manual' | 'auto'
+    targetAudience = 'all',
+    targetTab = 'members',
+    showBanner = true,
+    silentToast = false
+  }) => {
+    const cleanTitle = (title || '').trim();
+    const cleanBody = (body || '').trim();
+    if (!cleanTitle && !cleanBody) return null;
+
+    const item = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: cleanTitle || '팀 공지 알림',
+      body: cleanBody || '새로운 소식이 등록되었습니다.',
+      mode,
+      targetAudience,
+      targetTab,
+      sentAt: new Date().toLocaleString('ko-KR'),
+      sentBy: currentUser ? getDisplayName(currentUser.email, currentUser.nickname) : '시스템 자동'
+    };
+
+    markEdited();
+    setNotificationHistory((prev) => {
+      const next = [item, ...prev].slice(0, 50);
+      try {
+        localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // 스토리지 저장 실패 무시
+      }
+      return next;
+    });
+
+    if (showBanner && matchesAudience(targetAudience)) {
+      setPushBanner({
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        mode: item.mode,
+        targetTab: item.targetTab
+      });
+    }
+
+    if (!silentToast) {
+      showToast(
+        mode === 'auto'
+          ? `자동 알림이 발송되었습니다: ${item.title}`
+          : `수동 웹앱 알림이 발송되었습니다.`
+      );
+    }
+
+    return item;
+  };
 
   useEffect(() => {
     if (!isAdmin) {
@@ -901,11 +1055,6 @@ export default function App() {
     setShowStartupPopupModal(true);
   }, [teamData.startupPopup?.enabled, teamData.startupPopup?.oncePerSession]);
 
-  const showToast = (msg) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 2800);
-  };
-
   const [joinForm, setJoinForm] = useState({
     name: '',
     phone: '',
@@ -923,6 +1072,16 @@ export default function App() {
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
+  // 로그인 전에는 공개 문서(state_PUBLIC_MAIN)를 구독하고, 관리자 로그인 후 복구 키가 확정되면 해당 키 문서를 구독합니다.
+  const activeFirestoreDocId = React.useMemo(() => {
+    if (!isAdmin) return 'state_PUBLIC_MAIN';
+    const safeKey = (recoveryKey || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '_');
+    return safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+  }, [isAdmin, recoveryKey]);
+
   useEffect(() => {
     const config = getFirebaseEnvConfig();
     if (!config) return;
@@ -935,12 +1094,8 @@ export default function App() {
       provider.setCustomParameters({ prompt: 'select_account' });
 
       setFirebaseAuthState({ enabled: true, auth, db, provider });
-      const safeKey = (recoveryKey || '')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, '_');
-      const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
-      const docRef = doc(db, 'team_velo_public', targetDocId);
+      const docRef = doc(db, 'team_velo_public', activeFirestoreDocId);
+
       const unsubDoc = onSnapshot(
         docRef,
         (snap) => {
@@ -972,6 +1127,12 @@ export default function App() {
             if (Array.isArray(data.memberPosts)) {
               setMemberPosts(data.memberPosts);
             }
+            if (Array.isArray(data.notificationHistory)) {
+              setNotificationHistory(data.notificationHistory);
+            }
+            if (data.autoNotifRules && typeof data.autoNotifRules === 'object') {
+              setAutoNotifRules((prev) => ({ ...prev, ...data.autoNotifRules }));
+            }
           }
           setIsFirestoreReady(true);
           setSaveErrorDetail('');
@@ -996,14 +1157,17 @@ export default function App() {
             [normalized]: prev[normalized] || googleName
           }));
         }
-        if (adminEmails.includes(normalized)) {
+        const currentAdmins = adminEmailsRef.current;
+        const currentMembers = approvedMembersRef.current;
+
+        if (currentAdmins.includes(normalized)) {
           setCurrentUser({
             email: normalized,
             nickname: googleName,
             role: 'admin',
             provider: 'google'
           });
-        } else if (approvedMembers.includes(normalized)) {
+        } else if (currentMembers.includes(normalized)) {
           setCurrentUser({
             email: normalized,
             nickname: googleName,
@@ -1027,9 +1191,9 @@ export default function App() {
     } catch {
       // 초기화 오류 시 로컬 상태 유지
     }
-  }, [recoveryKey]);
+  }, [activeFirestoreDocId]);
 
-  // 자동 저장을 제거하고, 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
+  // 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
   useEffect(() => {
     if (saveRequestSeq === 0) return;
 
@@ -1045,15 +1209,17 @@ export default function App() {
         if (isAdmin && recoveryKey) {
           localStorage.setItem(STORAGE_SAVE_KEY_NAME, recoveryKey);
         }
-        localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
-        localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
-        localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
+        localStorage.setItem(STORAGE_FULL_DATA_KEY, JSON.stringify(teamData));
+        localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(roleTitles));
+        localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(memberTitleMap));
+        localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(notificationHistory));
+        localStorage.setItem(STORAGE_AUTO_NOTIF_KEY, JSON.stringify(autoNotifRules));
         setSaveProgress(40);
       } catch (err) {
         localOk = false;
         localErrMsg =
           err?.name === 'QuotaExceededError'
-            ? '브라우저 저장 공간(용량)이 가득 찼습니다. 큰 이미지 용량을 줄여주세요.'
+            ? '브라우저 저장 공간(용량)이 가득 찼습니다. 큰 이미지 용량을 줄이거나 기존 데이터를 정리해 주세요.'
             : err?.message || '로컬 저장에 실패했습니다.';
       }
 
@@ -1129,7 +1295,9 @@ export default function App() {
             roleTitles,
             memberTitleMap,
             accessRequests,
-            memberPosts
+            memberPosts,
+            notificationHistory,
+            autoNotifRules
           },
           { merge: true }
         );
@@ -1166,10 +1334,6 @@ export default function App() {
     };
   }, [saveRequestSeq]);
 
-  const markEdited = () => {
-    isDirtyRef.current = true;
-  };
-
   const handleApplyRecoveryKey = (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
@@ -1182,6 +1346,7 @@ export default function App() {
       setSaveStatus('error');
       return;
     }
+    isDirtyRef.current = false;
     setRecoveryKey(cleaned);
     setRecoveryKeyDraft(cleaned);
     setShowRecoveryKeyModal(false);
@@ -1217,7 +1382,14 @@ export default function App() {
     setTeamData((prev) => ({ ...prev, [field]: value }));
   };
 
-  const openImageEditor = ({ title, value, maxDimension = 1200, allowClear = false, onSave, onClear }) => {
+  const openImageEditor = ({
+    title,
+    value,
+    maxDimension = 900,
+    allowClear = false,
+    onSave,
+    onClear
+  }) => {
     setImageEditorModal({
       title,
       value: value || '',
@@ -1258,7 +1430,7 @@ export default function App() {
     markEdited();
     setTeamData(INITIAL_TEAM_DATA);
     try {
-      localStorage.removeItem('team_velo_full_data_v1');
+      localStorage.removeItem(STORAGE_FULL_DATA_KEY);
     } catch {
       // 삭제 실패 무시
     }
@@ -1330,6 +1502,7 @@ export default function App() {
   const handleApproveRequest = (reqItem) => {
     if (!isAdmin || !reqItem?.email) return;
     const normalized = reqItem.email.trim().toLowerCase();
+    const displayMemberName = getDisplayName(normalized, reqItem.nickname);
     markEdited();
     setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
     if (reqItem.nickname?.trim()) {
@@ -1341,21 +1514,49 @@ export default function App() {
     setAccessRequests((prev) =>
       prev.map((r) => (r.id === reqItem.id ? { ...r, status: 'approved' } : r))
     );
-    showToast(`${getDisplayName(normalized, reqItem.nickname)} 님의 팀원 접근이 승인되었습니다.`);
+
+    if (autoNotifRules.onAccessApproved) {
+      dispatchWebAppNotification({
+        title: '새 팀원 승인 완료',
+        body: `${displayMemberName} 님이 팀원으로 승인되었습니다.`,
+        mode: 'auto',
+        targetAudience: autoNotifRules.targetAudience || 'all',
+        targetTab: 'members',
+        showBanner: true,
+        silentToast: true
+      });
+    }
+
+    showToast(`${displayMemberName} 님의 팀원 접근이 승인되었습니다.`);
   };
 
   const handleAddMemberDirectly = (e) => {
     e.preventDefault();
     if (!isAdmin || !newMemberEmail.trim()) return;
     const normalized = newMemberEmail.trim().toLowerCase();
+    const nextNick = newMemberNickname.trim();
+    const displayMemberName = getDisplayName(normalized, nextNick);
     markEdited();
     setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
-    if (newMemberNickname.trim()) {
-      setMemberNicknames((prev) => ({ ...prev, [normalized]: newMemberNickname.trim() }));
+    if (nextNick) {
+      setMemberNicknames((prev) => ({ ...prev, [normalized]: nextNick }));
     }
     setNewMemberEmail('');
     setNewMemberNickname('');
-    showToast(`${getDisplayName(normalized)} 님이 승인 팀원에 추가되었습니다.`);
+
+    if (autoNotifRules.onAccessApproved) {
+      dispatchWebAppNotification({
+        title: '신규 팀원 등록 안내',
+        body: `${displayMemberName} 님이 팀원 명단에 등록되었습니다.`,
+        mode: 'auto',
+        targetAudience: autoNotifRules.targetAudience || 'all',
+        targetTab: 'members',
+        showBanner: true,
+        silentToast: true
+      });
+    }
+
+    showToast(`${displayMemberName} 님이 승인 팀원에 추가되었습니다.`);
   };
 
   const handleGoogleLogin = async () => {
@@ -1438,12 +1639,16 @@ export default function App() {
       }
     }
     setCurrentUser(null);
+    setPendingDeletePostId(null);
     setRequestSentMessage('');
   };
 
   const handleAddAchievement = (e) => {
     e.preventDefault();
     if (!isAdmin || !newAchTitle.trim() || !newAchRank.trim()) return;
+    const titleVal = newAchTitle.trim();
+    const rankVal = newAchRank.trim();
+    const riderVal = newAchRider.trim() || 'TEAM VELO';
     markEdited();
     setTeamData((prev) => ({
       ...prev,
@@ -1451,9 +1656,9 @@ export default function App() {
         {
           id: `ach-${Date.now()}`,
           year: '2026',
-          title: newAchTitle.trim(),
-          rank: newAchRank.trim(),
-          rider: newAchRider.trim() || 'TEAM VELO',
+          title: titleVal,
+          rank: rankVal,
+          rider: riderVal,
           image:
             newAchImage ||
             'https://images.unsplash.com/photo-1541625602330-2277a4c46182?auto=format&fit=crop&w=900&q=80'
@@ -1465,6 +1670,19 @@ export default function App() {
     setNewAchRank('');
     setNewAchRider('');
     setNewAchImage('');
+
+    if (autoNotifRules.onNewAchievement) {
+      dispatchWebAppNotification({
+        title: '새 대회 입상 기록 등록',
+        body: `${titleVal} (${rankVal} · ${riderVal}) 기록이 올라왔습니다.`,
+        mode: 'auto',
+        targetAudience: autoNotifRules.targetAudience || 'all',
+        targetTab: 'achievements',
+        showBanner: true,
+        silentToast: true
+      });
+    }
+
     showToast('새 입상 기록이 추가되었습니다.');
   };
 
@@ -1511,6 +1729,19 @@ export default function App() {
     setNewPhotoDriveUrl('');
     setNewPhotoImage('');
     setGalleryPage(1);
+
+    if (autoNotifRules.onNewGallery) {
+      dispatchWebAppNotification({
+        title: '새 라이딩 사진 앨범 등록',
+        body: `[#${newPhotoCategory}] ${finalTitle} 앨범이 갤러리에 추가되었습니다.`,
+        mode: 'auto',
+        targetAudience: autoNotifRules.targetAudience || 'all',
+        targetTab: 'gallery',
+        showBanner: true,
+        silentToast: true
+      });
+    }
+
     showToast('새 대표 사진과 구글 드라이브 폴더가 등록되었습니다.');
   };
 
@@ -1639,26 +1870,121 @@ export default function App() {
   const handleAddPost = (e) => {
     e.preventDefault();
     if (!isApprovedMember) return;
-    if (!newPostTitle.trim() || !newPostContent.trim()) return;
+    const titleVal = newPostTitle.trim();
+    const contentVal = newPostContent.trim();
+    if (!titleVal || !contentVal) return;
+
+    const postId = `post-${Date.now()}`;
     markEdited();
     setMemberPosts((prev) => [
       {
-        id: `post-${Date.now()}`,
+        id: postId,
         author: currentUserDisplayName,
         authorEmail: currentUser.email,
-        title: newPostTitle.trim(),
-        content: newPostContent.trim(),
+        title: titleVal,
+        content: contentVal,
         date: '방금 전'
       },
       ...prev
     ]);
     setNewPostTitle('');
     setNewPostContent('');
+
+    if (autoNotifRules.onNewPost) {
+      const signature = `${postId}:${titleVal}`;
+      if (lastAutoNotifSignatureRef.current !== signature) {
+        lastAutoNotifSignatureRef.current = signature;
+        dispatchWebAppNotification({
+          title: `새 팀원 게시글: ${titleVal}`,
+          body: `${currentUserDisplayName} 님이 팀원 페이지에 새 글을 남겼습니다.`,
+          mode: 'auto',
+          targetAudience: autoNotifRules.targetAudience || 'all',
+          targetTab: 'members',
+          showBanner: true,
+          silentToast: true
+        });
+      }
+    }
+
+    showToast('게시글이 등록되었습니다.');
   };
 
-  const totalGalleryPages = Math.max(1, Math.ceil(teamData.gallery.length / PHOTOS_PER_PAGE));
+  // 게시글 삭제 권한: 관리자이거나 작성자 본인인 경우 삭제 가능
+  const canDeletePost = (post) => {
+    if (!currentUser?.email || !post) return false;
+    if (isAdmin) return true;
+    const viewerEmail = currentUser.email.trim().toLowerCase();
+    const postAuthorEmail = (post.authorEmail || '').trim().toLowerCase();
+    return Boolean(postAuthorEmail && viewerEmail === postAuthorEmail);
+  };
+
+  const handleDeletePost = (postId) => {
+    const target = memberPosts.find((p) => p.id === postId);
+    if (!target || !canDeletePost(target)) return;
+    markEdited();
+    setMemberPosts((prev) => prev.filter((p) => p.id !== postId));
+    setPendingDeletePostId(null);
+    showToast('게시글이 삭제되었습니다.');
+  };
+
+  const handleSendManualNotification = (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    if (!manualNotifForm.title.trim() && !manualNotifForm.body.trim()) return;
+
+    dispatchWebAppNotification({
+      title: manualNotifForm.title.trim() || '팀 공지 알림',
+      body: manualNotifForm.body.trim() || '관리자가 발송한 팀 알림입니다.',
+      mode: 'manual',
+      targetAudience: manualNotifForm.targetAudience,
+      targetTab: manualNotifForm.targetTab,
+      showBanner: manualNotifForm.showBannerNow,
+      silentToast: false
+    });
+
+    setManualNotifForm((prev) => ({
+      ...prev,
+      title: '',
+      body: ''
+    }));
+  };
+
+  const handleSaveAutoNotifRules = (e) => {
+    if (e) e.preventDefault();
+    if (!isAdmin) return;
+    markEdited();
+    try {
+      localStorage.setItem(STORAGE_AUTO_NOTIF_KEY, JSON.stringify(autoNotifRules));
+    } catch {
+      // 스토리지 예외 무시
+    }
+    showToast('자동 웹앱 알림 규칙이 저장되었습니다.');
+  };
+
+  const handleClearNotificationHistory = () => {
+    if (!isAdmin) return;
+    markEdited();
+    setNotificationHistory([]);
+    try {
+      localStorage.removeItem(STORAGE_NOTIFICATIONS_KEY);
+    } catch {
+      // 스토리지 예외 무시
+    }
+    showToast('알림 발송 기록이 비워졌습니다.');
+  };
+
+  const galleryCategories = ['전체', '정기라이딩', '대회스냅', '투어'];
+  const filteredGalleryPhotos =
+    galleryCategoryFilter === '전체'
+      ? teamData.gallery
+      : teamData.gallery.filter((ph) => ph.category === galleryCategoryFilter);
+
+  const totalGalleryPages = Math.max(
+    1,
+    Math.ceil(filteredGalleryPhotos.length / PHOTOS_PER_PAGE)
+  );
   const safeGalleryPage = Math.min(Math.max(1, galleryPage), totalGalleryPages);
-  const paginatedGalleryPhotos = teamData.gallery.slice(
+  const paginatedGalleryPhotos = filteredGalleryPhotos.slice(
     (safeGalleryPage - 1) * PHOTOS_PER_PAGE,
     safeGalleryPage * PHOTOS_PER_PAGE
   );
@@ -1688,7 +2014,7 @@ export default function App() {
                   openImageEditor({
                     title: '메인 배너 배경 사진 교체',
                     value: teamData.heroImage,
-                    maxDimension: 1400,
+                    maxDimension: 1200,
                     allowClear: true,
                     onSave: (val) => {
                       updateField('heroImage', val);
@@ -1868,7 +2194,7 @@ export default function App() {
                   openImageEditor({
                     title: '소개 대표 사진 교체',
                     value: teamData.aboutImage,
-                    maxDimension: 1000,
+                    maxDimension: 900,
                     allowClear: true,
                     onSave: (val) => {
                       updateField('aboutImage', val);
@@ -2030,7 +2356,7 @@ export default function App() {
                       openImageEditor({
                         title: `'${cimg.title}' 이미지 교체`,
                         value: cimg.image,
-                        maxDimension: 1200,
+                        maxDimension: 900,
                         onSave: (val) => {
                           markEdited();
                           setTeamData((prev) => ({
@@ -2102,7 +2428,11 @@ export default function App() {
               className="bg-slate-900 text-white p-4 rounded-2xl shadow-2xl border border-white/15 cursor-pointer"
             >
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-bold text-sky-400">웹앱 푸시 알림 미리보기</span>
+                <span className="text-[11px] font-bold text-sky-400">
+                  {pushBanner.mode === 'auto'
+                    ? '자동 웹앱 알림'
+                    : '수동 웹앱 알림'}
+                </span>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -2190,11 +2520,23 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      setNotifModalTab('manual');
+                      setShowNotifModal(true);
+                    }}
+                    title="관리자 자동 및 수동 웹앱 알림 발송 창"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-amber-600" />
+                    <span className="hidden sm:inline">알림 발송</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setRecoveryKeyDraft(recoveryKey || generateRandomRecoveryKey());
                       setShowRecoveryKeyModal(true);
                     }}
                     title="관리자 전용 복구 키 확인 및 랜덤 생성"
-                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
+                    className="hidden xl:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5 text-indigo-600" />
                     <span>복구 키: {recoveryKey}</span>
@@ -2394,6 +2736,7 @@ export default function App() {
                           maxDimension={900}
                           onChange={setNewAchImage}
                           onClear={() => setNewAchImage('')}
+                          onError={(msg) => showToast(msg)}
                         />
                       </div>
                     </form>
@@ -2513,8 +2856,30 @@ export default function App() {
                         팀 라이딩 & 대회 갤러리 (구글 드라이브 연동)
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        각 앨범의 대표 사진을 누르면 연결된 구글 드라이브 폴더로 바로 이동합니다 · 페이지당 최대 {PHOTOS_PER_PAGE}개 (총 {teamData.gallery.length}개)
+                        각 앨범의 대표 사진을 누르거나 드라이브 버튼을 눌러 연결된 구글 드라이브 폴더로 이동할 수 있습니다 · 페이지당 최대 {PHOTOS_PER_PAGE}개 (필터 결과 {filteredGalleryPhotos.length}개 / 전체 {teamData.gallery.length}개)
                       </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+                      {galleryCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setGalleryCategoryFilter(cat);
+                            setGalleryPage(1);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                            galleryCategoryFilter === cat
+                              ? 'text-white shadow-2xs'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                          style={
+                            galleryCategoryFilter === cat ? { backgroundColor: primaryColor } : {}
+                          }
+                        >
+                          {cat}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -2525,7 +2890,8 @@ export default function App() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-slate-800">
-                          대표 사진 + 구글 드라이브 폴더 등록 ({getRoleTitleForEmail(currentUser?.email, currentUser?.role)})
+                          대표 사진 + 구글 드라이브 폴더 등록 (
+                          {getRoleTitleForEmail(currentUser?.email, currentUser?.role)})
                         </span>
                         <span className="text-[11px] text-slate-400">
                           한 페이지당 {PHOTOS_PER_PAGE}개 표시
@@ -2570,9 +2936,10 @@ export default function App() {
                           <ImageAssetField
                             label="대표 사진 선택"
                             value={newPhotoImage}
-                            maxDimension={1000}
+                            maxDimension={900}
                             onChange={setNewPhotoImage}
                             onClear={() => setNewPhotoImage('')}
+                            onError={(msg) => showToast(msg)}
                           />
                         </div>
                         <button
@@ -2588,225 +2955,135 @@ export default function App() {
                   )}
 
                   <div className="bg-white rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-5">
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
-                      {paginatedGalleryPhotos.map((ph) => {
-                        const albumTitle = ph.title || ph.caption || '라이딩 앨범';
-                        const driveHref = ph.driveUrl || 'https://drive.google.com';
-                        return (
-                          <div
-                            key={ph.id}
-                            className="group bg-slate-50 rounded-2xl overflow-hidden border border-slate-200 flex flex-col justify-between shadow-2xs hover:shadow-md transition"
-                          >
-                            <div>
-                              <div
-                                onClick={() => {
-                                  if (canInlineEdit) {
-                                    openImageEditor({
-                                      title: `'${albumTitle}' 대표 사진 교체`,
-                                      value: ph.image,
-                                      maxDimension: 1000,
-                                      onSave: (val) => {
+                    {paginatedGalleryPhotos.length === 0 ? (
+                      <div className="py-12 text-center text-sm text-slate-400 font-semibold">
+                        선택한 카테고리에 등록된 앨범이 없습니다.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+                        {paginatedGalleryPhotos.map((ph) => {
+                          const albumTitle = ph.title || ph.caption || '라이딩 앨범';
+                          const driveHref = ph.driveUrl || 'https://drive.google.com';
+                          return (
+                            <div
+                              key={ph.id}
+                              className="group bg-slate-50 rounded-2xl overflow-hidden border border-slate-200 flex flex-col justify-between shadow-2xs hover:shadow-md transition"
+                            >
+                              <div>
+                                <div
+                                  onClick={() => {
+                                    if (canInlineEdit) {
+                                      openImageEditor({
+                                        title: `'${albumTitle}' 대표 사진 교체`,
+                                        value: ph.image,
+                                        maxDimension: 900,
+                                        onSave: (val) => {
+                                          markEdited();
+                                          setTeamData((prev) => ({
+                                            ...prev,
+                                            gallery: prev.gallery.map((item) =>
+                                              item.id === ph.id ? { ...item, image: val } : item
+                                            )
+                                          }));
+                                          showToast('대표 사진이 교체되었습니다.');
+                                        }
+                                      });
+                                    } else {
+                                      setSelectedPhoto(ph);
+                                    }
+                                  }}
+                                  className="relative aspect-[4/3] bg-slate-200 overflow-hidden cursor-pointer"
+                                >
+                                  <img
+                                    src={ph.image}
+                                    alt={albumTitle}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  />
+                                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-950/75 text-white text-[10px] font-bold">
+                                    #{ph.category}
+                                  </span>
+                                  {isPhotoUploader && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeletePhoto(ph.id);
+                                      }}
+                                      title="앨범 삭제"
+                                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-950/80 hover:bg-red-600 text-white cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                  {canInlineEdit && (
+                                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold flex items-center gap-1 shadow">
+                                      <Upload className="w-2.5 h-2.5 text-sky-400" />
+                                      대표사진 교체
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="p-3 space-y-1">
+                                  <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 line-clamp-1">
+                                    <EditableText
+                                      value={albumTitle}
+                                      canEdit={canInlineEdit}
+                                      onSave={(val) => {
                                         markEdited();
                                         setTeamData((prev) => ({
                                           ...prev,
                                           gallery: prev.gallery.map((item) =>
-                                            item.id === ph.id ? { ...item, image: val } : item
+                                            item.id === ph.id ? { ...item, title: val } : item
                                           )
                                         }));
-                                        showToast('대표 사진이 교체되었습니다.');
-                                      }
-                                    });
-                                  } else {
-                                    setSelectedPhoto(ph);
-                                  }
-                                }}
-                                className="relative aspect-[4/3] bg-slate-200 overflow-hidden cursor-pointer"
-                              >
-                                <img
-                                  src={ph.image}
-                                  alt={albumTitle}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                                />
-                                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-950/75 text-white text-[10px] font-bold">
-                                  #{ph.category}
-                                </span>
-                                {isPhotoUploader && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleDeletePhoto(ph.id);
-                                    }}
-                                    title="앨범 삭제"
-                                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-950/80 hover:bg-red-600 text-white cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                                {canInlineEdit && (
-                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold flex items-center gap-1 shadow">
-                                    <Upload className="w-2.5 h-2.5 text-sky-400" />
-                                    대표사진 교체
-                                  </span>
-                                )}
+                                      }}
+                                    />
+                                  </h3>
+                                  <p className="text-[11px] text-slate-500 line-clamp-1">
+                                    <EditableText
+                                      value={ph.caption}
+                                      canEdit={canInlineEdit}
+                                      onSave={(val) => {
+                                        markEdited();
+                                        setTeamData((prev) => ({
+                                          ...prev,
+                                          gallery: prev.gallery.map((item) =>
+                                            item.id === ph.id ? { ...item, caption: val } : item
+                                          )
+                                        }));
+                                      }}
+                                    />
+                                  </p>
+                                  <p className="text-[10px] text-slate-400">{ph.date}</p>
+                                </div>
                               </div>
 
-                              <div className="p-3 space-y-1">
-                                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 line-clamp-1">
-                                  <EditableText
-                                    value={albumTitle}
-                                    canEdit={canInlineEdit}
-                                    onSave={(val) => {
-                                      markEdited();
-                                      setTeamData((prev) => ({
-                                        ...prev,
-                                        gallery: prev.gallery.map((item) =>
-                                          item.id === ph.id ? { ...item, title: val } : item
-                                        )
-                                      }));
-                                    }}
-                                  />
-                                </h3>
-                                <p className="text-[11px] text-slate-500 line-clamp-1">
-                                  <EditableText
-                                    value={ph.caption}
-                                    canEdit={canInlineEdit}
-                                    onSave={(val) => {
-                                      markEdited();
-                                      setTeamData((prev) => ({
-                                        ...prev,
-                                        gallery: prev.gallery.map((item) =>
-                                          item.id === ph.id ? { ...item, caption: val } : item
-                                        )
-                                      }));
-                                    }}
-                                  />
-                                </p>
-                                <p className="text-[10px] text-slate-400">{ph.date}</p>
+                              <div className="px-3 pb-3">
+                                <EditableLink
+                                  href={driveHref}
+                                  label="구글 드라이브 폴더 열기"
+                                  canEdit={canInlineEdit}
+                                  onSave={(nextUrl) => {
+                                    markEdited();
+                                    setTeamData((prev) => ({
+                                      ...prev,
+                                      gallery: prev.gallery.map((item) =>
+                                        item.id === ph.id ? { ...item, driveUrl: nextUrl } : item
+                                      )
+                                    }));
+                                    showToast('구글 드라이브 폴더 링크가 수정되었습니다.');
+                                  }}
+                                  className="w-full py-2 px-2.5 rounded-xl bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-extrabold text-slate-800 hover:text-blue-700 inline-flex items-center justify-center gap-1 transition"
+                                >
+                                  <span>구글 드라이브 폴더</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </EditableLink>
                               </div>
                             </div>
-
-                            <div className="px-3 pb-3">
-                              <EditableLink
-                                href={driveHref}
-                                label="구글 드라이브 폴더 열기"
-                                canEdit={canInlineEdit}
-                                onSave={(nextUrl) => {
-                                  markEdited();
-                                  setTeamData((prev) => ({
-                                    ...prev,
-                                    gallery: prev.gallery.map((item) =>
-                                      item.id === ph.id ? { ...item, driveUrl: nextUrl } : item
-                                    )
-                                  }));
-                                  showToast('구글 드라이브 폴더 링크가 수정되었습니다.');
-                                }}
-                                className="w-full py-2 px-2.5 rounded-xl bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-extrabold text-slate-800 hover:text-blue-700 inline-flex items-center justify-center gap-1 transition"
-                              >
-                                <span>구글 드라이브 폴더</span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </EditableLink>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {isPhotoUploader && (
-                    <form
-                      onSubmit={handleAddPhoto}
-                      className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-slate-800">
-                          사진 업로드 ({getRoleTitleForEmail(currentUser?.email, currentUser?.role)})
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          한 페이지당 {PHOTOS_PER_PAGE}장 표시
-                        </span>
+                          );
+                        })}
                       </div>
-                      <div className="flex flex-col sm:flex-row gap-3">
-                        <select
-                          value={newPhotoCategory}
-                          onChange={(e) => setNewPhotoCategory(e.target.value)}
-                          className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
-                        >
-                          <option value="정기라이딩">정기라이딩</option>
-                          <option value="대회스냅">대회스냅</option>
-                          <option value="투어">투어</option>
-                        </select>
-                        <input
-                          type="text"
-                          value={newPhotoCaption}
-                          onChange={(e) => setNewPhotoCaption(e.target.value)}
-                          placeholder="새 라이딩 사진 설명 입력"
-                          className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                        />
-                        <button
-                          type="submit"
-                          className="px-4 py-2.5 rounded-xl text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                          style={{ backgroundColor: primaryColor }}
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>사진 카드 추가</span>
-                        </button>
-                      </div>
-                      <ImageAssetField
-                        value={newPhotoImage}
-                        maxDimension={1000}
-                        onChange={setNewPhotoImage}
-                        onClear={() => setNewPhotoImage('')}
-                      />
-                    </form>
-                  )}
-
-                  <div className="bg-white rounded-3xl p-3 sm:p-5 border border-slate-200 shadow-xs space-y-5">
-                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5 sm:gap-3">
-                      {paginatedGalleryPhotos.map((ph) => (
-                        <div
-                          key={ph.id}
-                          onClick={() => {
-                            if (canInlineEdit) {
-                              openImageEditor({
-                                title: '갤러리 사진 교체',
-                                value: ph.image,
-                                maxDimension: 1000,
-                                onSave: (val) => {
-                                  markEdited();
-                                  setTeamData((prev) => ({
-                                    ...prev,
-                                    gallery: prev.gallery.map((item) =>
-                                      item.id === ph.id ? { ...item, image: val } : item
-                                    )
-                                  }));
-                                  showToast('갤러리 사진이 교체되었습니다.');
-                                }
-                              });
-                            } else {
-                              setSelectedPhoto(ph);
-                            }
-                          }}
-                          className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 cursor-pointer"
-                        >
-                          <img
-                            src={ph.image}
-                            alt={ph.caption}
-                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                          />
-                          {canInlineEdit && (
-                            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-950/85 text-white text-[9px] font-bold flex items-center gap-0.5 shadow">
-                              <Upload className="w-2.5 h-2.5 text-sky-400" />
-                              교체
-                            </span>
-                          )}
-                          <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2 text-white">
-                            <p className="text-[10px] font-bold line-clamp-1">{ph.caption}</p>
-                            <p className="text-[9px] text-slate-300">{ph.date}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    )}
 
                     {totalGalleryPages > 1 && (
                       <div className="flex items-center justify-center gap-2 pt-2 border-t border-slate-100">
@@ -2911,7 +3188,9 @@ export default function App() {
                                 });
                               }}
                               className={`h-16 rounded-xl bg-slate-50 border border-slate-100 p-2 flex items-center justify-center ${
-                                canInlineEdit ? 'cursor-pointer ring-1 ring-dashed ring-sky-400' : ''
+                                canInlineEdit
+                                  ? 'cursor-pointer ring-1 ring-dashed ring-sky-400'
+                                  : ''
                               }`}
                             >
                               {sp.logoImage ? (
@@ -3225,22 +3504,68 @@ export default function App() {
                       </form>
 
                       <div className="space-y-4">
-                        {memberPosts.map((post) => (
-                          <div
-                            key={post.id}
-                            className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-2"
-                          >
-                            <div className="flex items-center justify-between text-xs text-slate-500">
-                              <span className="font-bold text-slate-800">
-                                {getDisplayName(post.authorEmail, post.author)} ·{' '}
-                                {getRoleTitleForEmail(post.authorEmail)}
-                              </span>
-                              <span>{post.date}</span>
+                        {memberPosts.map((post) => {
+                          const deletable = canDeletePost(post);
+                          const isConfirmingDelete = pendingDeletePostId === post.id;
+
+                          return (
+                            <div
+                              key={post.id}
+                              className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                                <span className="font-bold text-slate-800">
+                                  {getDisplayName(post.authorEmail, post.author)} ·{' '}
+                                  {getRoleTitleForEmail(post.authorEmail)}
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span>{post.date}</span>
+                                  {deletable && !isConfirmingDelete && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDeletePostId(post.id)}
+                                      title="게시글 삭제"
+                                      className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>삭제</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <h4 className="font-extrabold text-base text-slate-900">
+                                {post.title}
+                              </h4>
+                              <p className="text-sm text-slate-600 leading-relaxed">{post.content}</p>
+
+                              {deletable && isConfirmingDelete && (
+                                <div className="mt-3 p-3 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="font-bold text-red-800 flex items-center gap-1.5">
+                                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                                    <span>이 게시글을 완전히 삭제하시겠습니까?</span>
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDeletePostId(null)}
+                                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-bold cursor-pointer"
+                                    >
+                                      취소
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeletePost(post.id)}
+                                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold cursor-pointer"
+                                    >
+                                      삭제 확정
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                            <h4 className="font-extrabold text-base text-slate-900">{post.title}</h4>
-                            <p className="text-sm text-slate-600 leading-relaxed">{post.content}</p>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -3317,20 +3642,31 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setShowRoleModal(true)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
                 >
                   호칭 관리창
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowStartupPopupConfigModal(true)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
                 >
-                  시작 팝업 설정
+                  시작 팝업
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifModalTab('manual');
+                    setShowNotifModal(true);
+                  }}
+                  className="px-2.5 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 font-bold text-amber-900 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5 text-amber-600" />
+                  <span>웹앱 알림</span>
                 </button>
               </div>
 
@@ -3389,20 +3725,23 @@ export default function App() {
                       maxDimension={400}
                       onChange={(val) => updateField('logoImage', val)}
                       onClear={() => updateField('logoImage', '')}
+                      onError={(msg) => showToast(msg)}
                     />
                     <ImageAssetField
                       label="메인 히어로 배너 사진"
                       value={teamData.heroImage}
-                      maxDimension={1400}
+                      maxDimension={1200}
                       onChange={(val) => updateField('heroImage', val)}
                       onClear={() => updateField('heroImage', INITIAL_TEAM_DATA.heroImage)}
+                      onError={(msg) => showToast(msg)}
                     />
                     <ImageAssetField
                       label="팀 소개 대표 사진"
                       value={teamData.aboutImage}
-                      maxDimension={1000}
+                      maxDimension={900}
                       onChange={(val) => updateField('aboutImage', val)}
                       onClear={() => updateField('aboutImage', '')}
+                      onError={(msg) => showToast(msg)}
                     />
                   </div>
                 </div>
@@ -3486,9 +3825,10 @@ export default function App() {
                     </div>
                     <ImageAssetField
                       value={newCustomImgUrl}
-                      maxDimension={1000}
+                      maxDimension={900}
                       onChange={setNewCustomImgUrl}
                       onClear={() => setNewCustomImgUrl('')}
+                      onError={(msg) => showToast(msg)}
                     />
                     <button
                       type="submit"
@@ -3536,6 +3876,7 @@ export default function App() {
                       maxDimension={500}
                       onChange={setNewSponsorLogo}
                       onClear={() => setNewSponsorLogo('')}
+                      onError={(msg) => showToast(msg)}
                     />
                     <button
                       type="submit"
@@ -3588,7 +3929,11 @@ export default function App() {
                             }`}
                             title={hidden ? '섹션 보이기' : '섹션 숨기기'}
                           >
-                            {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            {hidden ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
                           </button>
                         </div>
                       </div>
@@ -3743,6 +4088,322 @@ export default function App() {
           </div>
         </footer>
 
+        {/* 관리자 자동 및 수동 웹앱 알림 발송 창 */}
+        {isAdmin && showNotifModal && (
+          <div
+            onClick={() => setShowNotifModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      웹앱 알림 센터 (수동 · 자동)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      실시간 웹앱 배너 알림 발송 및 자동 이벤트 알림 규칙 관리
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNotifModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl font-bold">
+                <button
+                  type="button"
+                  onClick={() => setNotifModalTab('manual')}
+                  className={`py-1.5 rounded-lg cursor-pointer transition ${
+                    notifModalTab === 'manual'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  수동 발송
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifModalTab('auto')}
+                  className={`py-1.5 rounded-lg cursor-pointer transition ${
+                    notifModalTab === 'auto'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  자동 규칙
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifModalTab('history')}
+                  className={`py-1.5 rounded-lg cursor-pointer transition ${
+                    notifModalTab === 'history'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  발송 기록 ({notificationHistory.length})
+                </button>
+              </div>
+
+              {notifModalTab === 'manual' && (
+                <form onSubmit={handleSendManualNotification} className="space-y-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">알림 제목 *</label>
+                    <input
+                      type="text"
+                      value={manualNotifForm.title}
+                      onChange={(e) =>
+                        setManualNotifForm((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      placeholder="예: 토요일 새벽 라이딩 집결지 변경 안내"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">알림 내용 *</label>
+                    <textarea
+                      rows={3}
+                      value={manualNotifForm.body}
+                      onChange={(e) =>
+                        setManualNotifForm((prev) => ({ ...prev, body: e.target.value }))
+                      }
+                      placeholder="팀원들에게 전달할 공지 내용을 입력하세요."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">수신 대상</label>
+                      <select
+                        value={manualNotifForm.targetAudience}
+                        onChange={(e) =>
+                          setManualNotifForm((prev) => ({
+                            ...prev,
+                            targetAudience: e.target.value
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                      >
+                        <option value="all">전체 방문자</option>
+                        <option value="members">승인 팀원 이상</option>
+                        <option value="admins">관리자 전용</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">클릭 시 이동 탭</label>
+                      <select
+                        value={manualNotifForm.targetTab}
+                        onChange={(e) =>
+                          setManualNotifForm((prev) => ({ ...prev, targetTab: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                      >
+                        <option value="members">팀원페이지</option>
+                        <option value="about">소개</option>
+                        <option value="achievements">입상</option>
+                        <option value="gallery">사진</option>
+                        <option value="sponsors">스폰서</option>
+                        <option value="join">입단</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(manualNotifForm.showBannerNow)}
+                      onChange={(e) =>
+                        setManualNotifForm((prev) => ({
+                          ...prev,
+                          showBannerNow: e.target.checked
+                        }))
+                      }
+                    />
+                    <span>발송 즉시 상단 웹앱 배너 표시</span>
+                  </label>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifModal(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                    >
+                      닫기
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 rounded-xl text-white font-extrabold inline-flex items-center gap-1.5 shadow cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>웹앱 알림 발송</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {notifModalTab === 'auto' && (
+                <form onSubmit={handleSaveAutoNotifRules} className="space-y-3">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <p className="font-extrabold text-slate-800">자동 알림 트리거 항목</p>
+                    <label className="flex items-center justify-between gap-2 font-bold text-slate-700 cursor-pointer">
+                      <span>새 팀원 게시글 등록 시 자동 알림</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoNotifRules.onNewPost)}
+                        onChange={(e) =>
+                          setAutoNotifRules((prev) => ({ ...prev, onNewPost: e.target.checked }))
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 font-bold text-slate-700 cursor-pointer">
+                      <span>새 대회 입상 기록 추가 시 자동 알림</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoNotifRules.onNewAchievement)}
+                        onChange={(e) =>
+                          setAutoNotifRules((prev) => ({
+                            ...prev,
+                            onNewAchievement: e.target.checked
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 font-bold text-slate-700 cursor-pointer">
+                      <span>새 갤러리 앨범 등록 시 자동 알림</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoNotifRules.onNewGallery)}
+                        onChange={(e) =>
+                          setAutoNotifRules((prev) => ({
+                            ...prev,
+                            onNewGallery: e.target.checked
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 font-bold text-slate-700 cursor-pointer">
+                      <span>신규 팀원 승인/등록 시 자동 알림</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoNotifRules.onAccessApproved)}
+                        onChange={(e) =>
+                          setAutoNotifRules((prev) => ({
+                            ...prev,
+                            onAccessApproved: e.target.checked
+                          }))
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      자동 알림 기본 표시 대상
+                    </label>
+                    <select
+                      value={autoNotifRules.targetAudience || 'all'}
+                      onChange={(e) =>
+                        setAutoNotifRules((prev) => ({
+                          ...prev,
+                          targetAudience: e.target.value
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                    >
+                      <option value="all">전체 방문자</option>
+                      <option value="members">승인 팀원 이상</option>
+                      <option value="admins">관리자 전용</option>
+                    </select>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifModal(false)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer"
+                    >
+                      닫기
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl text-white font-extrabold cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      자동 규칙 저장
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {notifModalTab === 'history' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600">
+                      최근 발송된 알림 ({notificationHistory.length}건)
+                    </span>
+                    {notificationHistory.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleClearNotificationHistory}
+                        className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-700 font-bold cursor-pointer"
+                      >
+                        기록 비우기
+                      </button>
+                    )}
+                  </div>
+
+                  {notificationHistory.length === 0 ? (
+                    <div className="py-10 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
+                      아직 발송된 알림 기록이 없습니다.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      {notificationHistory.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                item.mode === 'auto'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {item.mode === 'auto' ? '자동 알림' : '수동 알림'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {item.sentAt}
+                            </span>
+                          </div>
+                          <p className="font-extrabold text-slate-900">{item.title}</p>
+                          <p className="text-slate-600 leading-relaxed">{item.body}</p>
+                          <p className="text-[10px] text-slate-400">
+                            발송자: {item.sentBy} · 대상: {item.targetAudience}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {selectedPhoto && (
           <div
             onClick={() => setSelectedPhoto(null)}
@@ -3824,7 +4485,7 @@ export default function App() {
               </div>
               <ImageAssetField
                 value={imageEditorModal.value}
-                maxDimension={imageEditorModal.maxDimension || 1200}
+                maxDimension={imageEditorModal.maxDimension || 900}
                 onChange={(val) =>
                   setImageEditorModal((prev) => (prev ? { ...prev, value: val } : null))
                 }
@@ -3836,6 +4497,7 @@ export default function App() {
                       }
                     : undefined
                 }
+                onError={(msg) => showToast(msg)}
               />
               <div className="flex justify-end gap-2 pt-2">
                 <button
