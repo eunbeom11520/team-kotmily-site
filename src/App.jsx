@@ -935,12 +935,7 @@ export default function App() {
       provider.setCustomParameters({ prompt: 'select_account' });
 
       setFirebaseAuthState({ enabled: true, auth, db, provider });
-      const safeKey = (recoveryKey || '')
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_-]/g, '_');
-      const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
-      const docRef = doc(db, 'team_velo_public', targetDocId);
+      const docRef = doc(db, 'team_velo_public', 'state_PUBLIC_MAIN');
       const unsubDoc = onSnapshot(
         docRef,
         (snap) => {
@@ -1027,7 +1022,7 @@ export default function App() {
     } catch {
       // 초기화 오류 시 로컬 상태 유지
     }
-  }, [recoveryKey]);
+  }, []);
 
   // 자동 저장을 제거하고, 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
   useEffect(() => {
@@ -1115,24 +1110,24 @@ export default function App() {
           .trim()
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '_');
-        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
-        const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
-        await setDoc(
-          docRef,
-          {
-            recoveryKey: safeKey || 'PUBLIC_MAIN',
-            updatedAt: new Date().toISOString(),
-            teamData,
-            adminEmails,
-            approvedMembers,
-            memberNicknames,
-            roleTitles,
-            memberTitleMap,
-            accessRequests,
-            memberPosts
-          },
-          { merge: true }
-        );
+        const payload = {
+          recoveryKey: safeKey || 'PUBLIC_MAIN',
+          updatedAt: new Date().toISOString(),
+          teamData,
+          adminEmails,
+          approvedMembers,
+          memberNicknames,
+          roleTitles,
+          memberTitleMap,
+          accessRequests,
+          memberPosts
+        };
+        const publicDocRef = doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN');
+        await setDoc(publicDocRef, payload, { merge: true });
+        if (safeKey) {
+          const backupDocRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${safeKey}`);
+          await setDoc(backupDocRef, payload, { merge: true });
+        }
         clearTimeout(stallTimer);
         if (cancelled) return;
         isDirtyRef.current = false;
