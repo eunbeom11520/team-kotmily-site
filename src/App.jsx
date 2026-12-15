@@ -54,7 +54,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.4.7';
+const APP_VERSION = 'v1.4.2';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 
@@ -616,6 +616,34 @@ const getFirebaseEnvConfig = () => {
   }
 };
 
+// UMD ReactDOM(18.2.0)과 번들된 React 인스턴스가 섞일 때
+// {$$typeof, type, key, props, _owner, _store} 객체가 reconcileChildrenArray에서
+// 유효하지 않은 객체로 취급되는 것을 막기 위해 네이티브 React.createElement 트리로 변환합니다.
+const normalizeCrossInstanceNode = (node) => {
+  if (node === null || node === undefined || typeof node === 'boolean') {
+    return null;
+  }
+  if (typeof node === 'string' || typeof node === 'number') {
+    return node;
+  }
+  if (Array.isArray(node)) {
+    return node.map(normalizeCrossInstanceNode).filter((item) => item !== null && item !== undefined);
+  }
+  if (typeof node === 'object' && node.props && ('$$typeof' in node || 'type' in node)) {
+    const { children, ...restProps } = node.props || {};
+    const normalizedChildren = normalizeCrossInstanceNode(children);
+    const childArray = Array.isArray(normalizedChildren)
+      ? normalizedChildren
+      : normalizedChildren !== null && normalizedChildren !== undefined
+      ? [normalizedChildren]
+      : [];
+    const safeType =
+      typeof node.type === 'string' || typeof node.type === 'function' ? node.type : React.Fragment;
+    return React.createElement(safeType, restProps, ...childArray);
+  }
+  return null;
+};
+
 class SafeRenderBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -652,7 +680,7 @@ class SafeRenderBoundary extends React.Component {
         </div>
       );
     }
-    return this.props.children;
+    return normalizeCrossInstanceNode(this.props.children);
   }
 }
 
