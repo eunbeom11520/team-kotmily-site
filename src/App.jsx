@@ -1,9 +1,7 @@
 import React, { useEffect } from 'react';
 import { Send, X, ExternalLink } from 'lucide-react';
 
-type TabKey = 'members' | 'about' | 'achievements' | 'gallery' | 'sponsors' | 'join';
-
-const VALID_TABS: readonly TabKey[] = [
+const VALID_TABS = [
   'members',
   'about',
   'achievements',
@@ -12,11 +10,11 @@ const VALID_TABS: readonly TabKey[] = [
   'join',
 ];
 
-function isValidTab(tab: unknown): tab is TabKey {
-  return typeof tab === 'string' && (VALID_TABS as readonly string[]).includes(tab);
+function isValidTab(tab) {
+  return typeof tab === 'string' && VALID_TABS.includes(tab);
 }
 
-function getSafeExternalUrl(url: unknown, fallback = 'https://drive.google.com'): string {
+function getSafeExternalUrl(url, fallback = 'https://drive.google.com') {
   if (typeof url !== 'string') return fallback;
   const trimmed = url.trim();
   if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
@@ -44,11 +42,11 @@ function NotificationAndModalsSection({
   teamData,
   setActiveTab,
   primaryColor,
-}: any) {
+}) {
   useEffect(() => {
     if (!selectedPhoto && !showStartupPopupModal) return;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (selectedPhoto) setSelectedPhoto(null);
         if (showStartupPopupModal) setShowStartupPopupModal(false);
@@ -75,7 +73,7 @@ function NotificationAndModalsSection({
               required
               value={manualNotifForm.title ?? ''}
               onChange={(e) =>
-                setManualNotifForm((prev: any) => ({ ...prev, title: e.target.value }))
+                setManualNotifForm((prev) => ({ ...prev, title: e.target.value }))
               }
               placeholder="예: 토요일 새벽 라이딩 집결지 변경 안내"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold"
@@ -88,7 +86,7 @@ function NotificationAndModalsSection({
               required
               value={manualNotifForm.body ?? ''}
               onChange={(e) =>
-                setManualNotifForm((prev: any) => ({ ...prev, body: e.target.value }))
+                setManualNotifForm((prev) => ({ ...prev, body: e.target.value }))
               }
               placeholder="팀원들에게 전달할 공지 내용을 입력하세요."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300"
@@ -100,7 +98,7 @@ function NotificationAndModalsSection({
               <select
                 value={manualNotifForm.targetAudience ?? 'all'}
                 onChange={(e) =>
-                  setManualNotifForm((prev: any) => ({
+                  setManualNotifForm((prev) => ({
                     ...prev,
                     targetAudience: e.target.value,
                   }))
@@ -117,7 +115,7 @@ function NotificationAndModalsSection({
               <select
                 value={manualNotifForm.targetTab ?? 'members'}
                 onChange={(e) =>
-                  setManualNotifForm((prev: any) => ({ ...prev, targetTab: e.target.value }))
+                  setManualNotifForm((prev) => ({ ...prev, targetTab: e.target.value }))
                 }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
               >
@@ -135,7 +133,7 @@ function NotificationAndModalsSection({
               type="checkbox"
               checked={Boolean(manualNotifForm.showBannerNow)}
               onChange={(e) =>
-                setManualNotifForm((prev: any) => ({
+                setManualNotifForm((prev) => ({
                   ...prev,
                   showBannerNow: e.target.checked,
                 }))
@@ -176,7 +174,7 @@ function NotificationAndModalsSection({
                 type="checkbox"
                 checked={Boolean(autoNotifRules?.onNewPost)}
                 onChange={(e) =>
-                  setAutoNotifRules((prev: any) => ({ ...prev, onNewPost: e.target.checked }))
+                  setAutoNotifRules((prev) => ({ ...prev, onNewPost: e.target.checked }))
                 }
               />
             </label>
@@ -186,7 +184,7 @@ function NotificationAndModalsSection({
                 type="checkbox"
                 checked={Boolean(autoNotifRules?.onNewAchievement)}
                 onChange={(e) =>
-                  setAutoNotifRules((prev: any) => ({
+                  setAutoNotifRules((prev) => ({
                     ...prev,
                     onNewAchievement: e.target.checked,
                   }))
@@ -199,7 +197,7 @@ function NotificationAndModalsSection({
                 type="checkbox"
                 checked={Boolean(autoNotifRules?.onNewGallery)}
                 onChange={(e) =>
-                  setAutoNotifRules((prev: any) => ({
+                  setAutoNotifRules((prev) => ({
                     ...prev,
                     onNewGallery: e.target.checked,
                   }))
@@ -212,7 +210,7 @@ function NotificationAndModalsSection({
                 type="checkbox"
                 checked={Boolean(autoNotifRules?.onAccessApproved)}
                 onChange={(e) =>
-                  setAutoNotifRules((prev: any) => ({
+                  setAutoNotifRules((prev) => ({
                     ...prev,
                     onAccessApproved: e.target.checked,
                   }))
@@ -226,7 +224,7 @@ function NotificationAndModalsSection({
             <select
               value={autoNotifRules?.targetAudience || 'all'}
               onChange={(e) =>
-                setAutoNotifRules((prev: any) => ({ ...prev, targetAudience: e.target.value }))
+                setAutoNotifRules((prev) => ({ ...prev, targetAudience: e.target.value }))
               }
               className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
             >
@@ -278,7 +276,7 @@ function NotificationAndModalsSection({
             </div>
           ) : (
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {notificationHistory.map((item: any) => (
+              {notificationHistory.map((item) => (
                 <div
                   key={item.id}
                   className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
@@ -340,4 +338,87 @@ function NotificationAndModalsSection({
                 <span className="text-xs font-bold text-blue-600">
                   #{selectedPhoto.category} · 대표 사진
                 </span>
-                <h3 className="text-base font-extrabold text
+                <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+                  {selectedPhoto.title || selectedPhoto.caption}
+                </h3>
+                {selectedPhoto.caption && selectedPhoto.title && (
+                  <p className="text-xs text-slate-600 mt-0.5">{selectedPhoto.caption}</p>
+                )}
+                <p className="text-xs text-slate-400 mt-1">{selectedPhoto.date}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={safeDriveUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  <span>구글 드라이브 폴더 열기</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPhoto(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showStartupPopupModal && teamData?.startupPopup && (
+        <div
+          onClick={() => setShowStartupPopupModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={teamData.startupPopup.title || '공지 팝업'}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
+            <span
+              className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold text-white"
+              style={{ backgroundColor: primaryColor }}
+            >
+              {teamData.startupPopup.badge || 'APP NOTICE'}
+            </span>
+            <h3 className="text-xl font-extrabold text-slate-900">
+              {teamData.startupPopup.title}
+            </h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {teamData.startupPopup.message}
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowStartupPopupModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                닫기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (startupCtaTab) {
+                    setActiveTab(startupCtaTab);
+                  }
+                  setShowStartupPopupModal(false);
+                }}
+                className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {teamData.startupPopup.ctaText || '바로가기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
