@@ -38,11 +38,10 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
-  getRedirectResult,
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
@@ -54,7 +53,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.4.2';
+const APP_VERSION = 'v1.4.0';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 
@@ -65,7 +64,7 @@ function KotmilyBrandMark({ className = 'w-10 h-10 rounded-xl' }) {
       className={`${className} inline-flex items-center justify-center bg-[#13193b] border border-[#13193b] shadow-xs overflow-hidden shrink-0`}
       aria-label="team kotmily logo"
     >
-      <svg viewBox="0 0 100 100" className="w-[82%] h-[82%]" aria-hidden="true">
+      <svg viewBox="0 0 100 100" className="w-[82%] h-[82%]" role="img" aria-hidden="true">
         <path
           d="M16 74 C15 52, 20 24, 28 24 C34 24, 44 41, 50 41 C56 41, 66 24, 72 24 C80 24, 85 52, 84 74 C82 77, 79 75, 78 68 C76 54, 72 45, 67 45 C61 45, 56 56, 50 56 C44 56, 39 45, 33 45 C28 45, 24 54, 22 68 C21 75, 18 77, 16 74 Z"
           fill="#e2ad17"
@@ -616,34 +615,6 @@ const getFirebaseEnvConfig = () => {
   }
 };
 
-// UMD ReactDOM(18.2.0)과 번들된 React 인스턴스가 섞일 때
-// {$$typeof, type, key, props, _owner, _store} 객체가 reconcileChildrenArray에서
-// 유효하지 않은 객체로 취급되는 것을 막기 위해 네이티브 React.createElement 트리로 변환합니다.
-const normalizeCrossInstanceNode = (node) => {
-  if (node === null || node === undefined || typeof node === 'boolean') {
-    return null;
-  }
-  if (typeof node === 'string' || typeof node === 'number') {
-    return node;
-  }
-  if (Array.isArray(node)) {
-    return node.map(normalizeCrossInstanceNode).filter((item) => item !== null && item !== undefined);
-  }
-  if (typeof node === 'object' && node.props && ('$$typeof' in node || 'type' in node)) {
-    const { children, ...restProps } = node.props || {};
-    const normalizedChildren = normalizeCrossInstanceNode(children);
-    const childArray = Array.isArray(normalizedChildren)
-      ? normalizedChildren
-      : normalizedChildren !== null && normalizedChildren !== undefined
-      ? [normalizedChildren]
-      : [];
-    const safeType =
-      typeof node.type === 'string' || typeof node.type === 'function' ? node.type : React.Fragment;
-    return React.createElement(safeType, restProps, ...childArray);
-  }
-  return null;
-};
-
 class SafeRenderBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -654,21 +625,13 @@ class SafeRenderBoundary extends React.Component {
     return { hasError: true };
   }
 
-  componentDidCatch() {
-    // 렌더 오류 포착 후 폴백 UI 표시
-  }
-
   render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-100 p-6">
           <div className="max-w-md w-full bg-white rounded-2xl p-6 border border-slate-200 shadow text-center space-y-3">
-            <h2 className="text-lg font-extrabold text-slate-900">
-              화면 표시 중 문제가 발생했습니다
-            </h2>
-            <p className="text-sm text-slate-600">
-              새로고침 버튼을 눌러 다시 시도해 주세요.
-            </p>
+            <h2 className="text-lg font-extrabold text-slate-900">화면 표시 중 문제가 발생했습니다</h2>
+            <p className="text-sm text-slate-600">새로고침 버튼을 눌러 다시 시도해 주세요.</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
@@ -680,7 +643,7 @@ class SafeRenderBoundary extends React.Component {
         </div>
       );
     }
-    return normalizeCrossInstanceNode(this.props.children);
+    return this.props.children;
   }
 }
 
@@ -703,21 +666,21 @@ export default function App() {
   const [saveErrorDetail, setSaveErrorDetail] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
   const [recoveryKeyDraft, setRecoveryKeyDraft] = useState('');
-  const [memberNicknames, setMemberNicknames] = useState(() => {
-    try {
-      const saved = localStorage.getItem('team_velo_member_nicknames_v1');
-      const parsed = saved ? JSON.parse(saved) : {};
-      return {
-        [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
-        [MEMBER_DEMO_EMAIL]: '라이더 멤버',
-        ...parsed
-      };
-    } catch {
-      return {
-        [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
-        [MEMBER_DEMO_EMAIL]: '라이더 멤버'
-      };
-    }
+  const [showRecoveryKeyModal, setShowRecoveryKeyModal] = useState(false);
+  const [saveRequestSeq, setSaveRequestSeq] = useState(0);
+  const isDirtyRef = React.useRef(false);
+
+  const [currentUser, setCurrentUser] = useState(null);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [adminEmails, setAdminEmails] = useState([DEFAULT_ADMIN_EMAIL]);
+  const [approvedMembers, setApprovedMembers] = useState([
+    DEFAULT_ADMIN_EMAIL,
+    MEMBER_DEMO_EMAIL
+  ]);
+  const [memberNicknames, setMemberNicknames] = useState({
+    [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
+    [MEMBER_DEMO_EMAIL]: '라이더 멤버'
   });
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [roleTitles, setRoleTitles] = useState(() => {
@@ -747,9 +710,6 @@ export default function App() {
   const [imageEditorModal, setImageEditorModal] = useState(null);
   const [showPwaGuide, setShowPwaGuide] = useState(false);
   const [pushBanner, setPushBanner] = useState(null);
-  const [pushTitleDraft, setPushTitleDraft] = useState('');
-  const [pushBodyDraft, setPushBodyDraft] = useState('');
-  const [pushTargetTabDraft, setPushTargetTabDraft] = useState('members');
   const [toastMsg, setToastMsg] = useState('');
 
   // 새 요소 추가 입력 상태
@@ -975,10 +935,12 @@ export default function App() {
       provider.setCustomParameters({ prompt: 'select_account' });
 
       setFirebaseAuthState({ enabled: true, auth, db, provider });
-      getRedirectResult(auth).catch(() => {
-        // 리디렉션 결과 없음 또는 취소 시 무시
-      });
-      const docRef = doc(db, 'team_velo_public', 'state_PUBLIC_MAIN');
+      const safeKey = (recoveryKey || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '_');
+      const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+      const docRef = doc(db, 'team_velo_public', targetDocId);
       const unsubDoc = onSnapshot(
         docRef,
         (snap) => {
@@ -1065,7 +1027,7 @@ export default function App() {
     } catch {
       // 초기화 오류 시 로컬 상태 유지
     }
-  }, []);
+  }, [recoveryKey]);
 
   // 자동 저장을 제거하고, 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
   useEffect(() => {
@@ -1084,7 +1046,6 @@ export default function App() {
           localStorage.setItem(STORAGE_SAVE_KEY_NAME, recoveryKey);
         }
         localStorage.setItem('team_velo_full_data_v1', JSON.stringify(teamData));
-        localStorage.setItem('team_velo_member_nicknames_v1', JSON.stringify(memberNicknames));
         localStorage.setItem('team_velo_role_titles_v1', JSON.stringify(roleTitles));
         localStorage.setItem('team_velo_member_title_map_v1', JSON.stringify(memberTitleMap));
         setSaveProgress(40);
@@ -1154,24 +1115,24 @@ export default function App() {
           .trim()
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '_');
-        const payload = {
-          recoveryKey: safeKey || 'PUBLIC_MAIN',
-          updatedAt: new Date().toISOString(),
-          teamData,
-          adminEmails,
-          approvedMembers,
-          memberNicknames,
-          roleTitles,
-          memberTitleMap,
-          accessRequests,
-          memberPosts
-        };
-        const publicDocRef = doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN');
-        await setDoc(publicDocRef, payload, { merge: true });
-        if (safeKey) {
-          const backupDocRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${safeKey}`);
-          await setDoc(backupDocRef, payload, { merge: true });
-        }
+        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
+        await setDoc(
+          docRef,
+          {
+            recoveryKey: safeKey || 'PUBLIC_MAIN',
+            updatedAt: new Date().toISOString(),
+            teamData,
+            adminEmails,
+            approvedMembers,
+            memberNicknames,
+            roleTitles,
+            memberTitleMap,
+            accessRequests,
+            memberPosts
+          },
+          { merge: true }
+        );
         clearTimeout(stallTimer);
         if (cancelled) return;
         isDirtyRef.current = false;
@@ -1209,7 +1170,7 @@ export default function App() {
     isDirtyRef.current = true;
   };
 
-  const handleApplyRecoveryKey = async (e) => {
+  const handleApplyRecoveryKey = (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
     const cleaned = (recoveryKeyDraft || '')
@@ -1221,63 +1182,11 @@ export default function App() {
       setSaveStatus('error');
       return;
     }
-
     setRecoveryKey(cleaned);
     setRecoveryKeyDraft(cleaned);
-    try {
-      localStorage.setItem(STORAGE_SAVE_KEY_NAME, cleaned);
-    } catch {
-      // 스토리지 오류 무시
-    }
-
-    if (firebaseAuthState.enabled && firebaseAuthState.db) {
-      try {
-        const backupRef = doc(firebaseAuthState.db, 'team_velo_public', `state_${cleaned}`);
-        const snap = await getDoc(backupRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data.teamData) {
-            setTeamData((prev) => ({ ...prev, ...data.teamData }));
-          }
-          if (Array.isArray(data.adminEmails) && data.adminEmails.length > 0) {
-            setAdminEmails(Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.adminEmails])));
-          }
-          if (Array.isArray(data.approvedMembers) && data.approvedMembers.length > 0) {
-            setApprovedMembers(
-              Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.approvedMembers]))
-            );
-          }
-          if (data.memberNicknames && typeof data.memberNicknames === 'object') {
-            setMemberNicknames((prev) => ({ ...prev, ...data.memberNicknames }));
-          }
-          if (data.roleTitles && typeof data.roleTitles === 'object') {
-            setRoleTitles((prev) => ({ ...prev, ...data.roleTitles }));
-          }
-          if (data.memberTitleMap && typeof data.memberTitleMap === 'object') {
-            setMemberTitleMap((prev) => ({ ...prev, ...data.memberTitleMap }));
-          }
-          if (Array.isArray(data.accessRequests)) {
-            setAccessRequests(data.accessRequests);
-          }
-          if (Array.isArray(data.memberPosts)) {
-            setMemberPosts(data.memberPosts);
-          }
-          isDirtyRef.current = false;
-          setShowRecoveryKeyModal(false);
-          setSaveErrorDetail('');
-          showToast(`복구 키 [${cleaned}]의 백업 데이터를 불러왔습니다. [저장]을 누르면 공용 화면에도 반영됩니다.`);
-          return;
-        }
-      } catch (err) {
-        setSaveErrorDetail(err?.message || '복구 키 백업 문서를 불러오지 못했습니다.');
-        setSaveStatus('error');
-        return;
-      }
-    }
-
     setShowRecoveryKeyModal(false);
     setSaveErrorDetail('');
-    showToast(`새 복구 키 [${cleaned}]가 설정되었습니다. [저장] 버튼을 누르면 이 키로 백업됩니다.`);
+    showToast(`관리자 복구 키 [${cleaned}]가 적용되었습니다.`);
   };
 
   const handleRegenerateRecoveryKey = () => {
@@ -1722,65 +1631,9 @@ export default function App() {
     if (!trimmed) return;
     const normalized = currentUser.email.trim().toLowerCase();
     markEdited();
-    setMemberNicknames((prev) => {
-      const next = { ...prev, [normalized]: trimmed };
-      try {
-        localStorage.setItem('team_velo_member_nicknames_v1', JSON.stringify(next));
-      } catch {
-        // 스토리지 저장 오류 무시
-      }
-      return next;
-    });
-    if (adminEmails.includes(normalized)) {
-      setTeamData((prev) => ({
-        ...prev,
-        footerInfo: {
-          ...prev.footerInfo,
-          leader: trimmed
-        }
-      }));
-    }
+    setMemberNicknames((prev) => ({ ...prev, [normalized]: trimmed }));
     setShowNicknameModal(false);
-    showToast(`닉네임이 '${trimmed}'(으)로 저장되었습니다.`);
-  };
-
-  const handleSendWebPushNotification = (e) => {
-    if (e) e.preventDefault();
-    if (!isAdmin) return;
-    const title = (pushTitleDraft || '').trim() || `${teamData.teamName} 공지 알림`;
-    const body =
-      (pushBodyDraft || '').trim() ||
-      '새로운 팀 공지와 일정이 등록되었습니다. 앱에서 확인해 주세요.';
-    const targetTab = pushTargetTabDraft || 'members';
-
-    const payload = {
-      id: `push-${Date.now()}`,
-      title,
-      body,
-      targetTab,
-      sentAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
-    };
-    setPushBanner(payload);
-
-    try {
-      if (typeof window !== 'undefined' && 'Notification' in window) {
-        if (Notification.permission === 'granted') {
-          new Notification(title, { body });
-        } else if (Notification.permission === 'default') {
-          Notification.requestPermission().then((perm) => {
-            if (perm === 'granted') {
-              new Notification(title, { body });
-            }
-          }).catch(() => {});
-        }
-      }
-    } catch {
-      // 브라우저 알림 미지원 환경 무시
-    }
-
-    setPushTitleDraft('');
-    setPushBodyDraft('');
-    showToast('웹앱 알림이 발송되었습니다.');
+    showToast(`닉네임이 '${trimmed}'(으)로 변경되었습니다.`);
   };
 
   const handleAddPost = (e) => {
@@ -3483,47 +3336,294 @@ export default function App() {
 
               {editorTab === 'design' && (
                 <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
-                  <form
-                    onSubmit={handleSendWebPushNotification}
-                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
-                  >
-                    <p className="font-extrabold text-slate-800">웹앱 알림 발송</p>
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <p className="font-extrabold text-slate-800">브랜드 컬러 & 배너 정렬</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-bold text-slate-600">메인 컬러</label>
+                      <input
+                        type="color"
+                        value={primaryColor}
+                        onChange={(e) => updateField('primaryColor', e.target.value)}
+                        className="w-10 h-7 rounded cursor-pointer border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-bold text-slate-600">포인트 컬러</label>
+                      <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(e) => updateField('accentColor', e.target.value)}
+                        className="w-10 h-7 rounded cursor-pointer border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => updateField('heroAlign', 'center')}
+                        className={`py-1.5 rounded-lg font-bold border cursor-pointer ${
+                          teamData.heroAlign === 'center'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        가운데 정렬
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateField('heroAlign', 'left')}
+                        className={`py-1.5 rounded-lg font-bold border cursor-pointer ${
+                          teamData.heroAlign === 'left'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        왼쪽 정렬
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <ImageAssetField
+                      label="팀 로고 이미지 (선택)"
+                      value={teamData.logoImage}
+                      maxDimension={400}
+                      onChange={(val) => updateField('logoImage', val)}
+                      onClear={() => updateField('logoImage', '')}
+                    />
+                    <ImageAssetField
+                      label="메인 히어로 배너 사진"
+                      value={teamData.heroImage}
+                      maxDimension={1400}
+                      onChange={(val) => updateField('heroImage', val)}
+                      onClear={() => updateField('heroImage', INITIAL_TEAM_DATA.heroImage)}
+                    />
+                    <ImageAssetField
+                      label="팀 소개 대표 사진"
+                      value={teamData.aboutImage}
+                      maxDimension={1000}
+                      onChange={(val) => updateField('aboutImage', val)}
+                      onClear={() => updateField('aboutImage', '')}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editorTab === 'content' && (
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <p className="font-extrabold text-slate-800">주간 설문 배너 설정</p>
                     <input
                       type="text"
-                      value={pushTitleDraft}
-                      onChange={(e) => setPushTitleDraft(e.target.value)}
-                      placeholder="알림 제목 (예: 이번 주 토요 라이딩 공지)"
+                      value={teamData.weeklySurvey.title}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, title: e.target.value }
+                        }));
+                      }}
+                      placeholder="설문 제목"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={teamData.weeklySurvey.deadline}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, deadline: e.target.value }
+                        }));
+                      }}
+                      placeholder="마감 안내"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="url"
+                      value={teamData.weeklySurvey.url}
+                      onChange={(e) => {
+                        markEdited();
+                        setTeamData((prev) => ({
+                          ...prev,
+                          weeklySurvey: { ...prev.weeklySurvey, url: e.target.value }
+                        }));
+                      }}
+                      placeholder="https://forms.google.com/..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+
+                  <form
+                    onSubmit={handleAddCustomImage}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">소개 추가 이미지 등록</p>
+                    <input
+                      type="text"
+                      value={newCustomImgTitle}
+                      onChange={(e) => setNewCustomImgTitle(e.target.value)}
+                      placeholder="이미지 제목"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newCustomImgCaption}
+                      onChange={(e) => setNewCustomImgCaption(e.target.value)}
+                      placeholder="설명 문구"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-bold">너비: {newCustomImgWidth}px</span>
+                      <input
+                        type="range"
+                        min={180}
+                        max={480}
+                        step={20}
+                        value={newCustomImgWidth}
+                        onChange={(e) => setNewCustomImgWidth(Number(e.target.value))}
+                        className="w-32 cursor-pointer"
+                      />
+                    </div>
+                    <ImageAssetField
+                      value={newCustomImgUrl}
+                      maxDimension={1000}
+                      onChange={setNewCustomImgUrl}
+                      onClear={() => setNewCustomImgUrl('')}
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      추가 이미지 등록
+                    </button>
+                  </form>
+
+                  <form
+                    onSubmit={handleAddSponsor}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">스폰서 추가</p>
+                    <input
+                      type="text"
+                      value={newSponsorName}
+                      onChange={(e) => setNewSponsorName(e.target.value)}
+                      placeholder="스폰서 이름"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newSponsorTier}
+                      onChange={(e) => setNewSponsorTier(e.target.value)}
+                      placeholder="후원 등급"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="url"
+                      value={newSponsorUrl}
+                      onChange={(e) => setNewSponsorUrl(e.target.value)}
+                      placeholder="https://..."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
                     />
                     <textarea
                       rows={2}
-                      value={pushBodyDraft}
-                      onChange={(e) => setPushBodyDraft(e.target.value)}
-                      placeholder="알림 내용 입력"
+                      value={newSponsorDesc}
+                      onChange={(e) => setNewSponsorDesc(e.target.value)}
+                      placeholder="후원 설명"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
                     />
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={pushTargetTabDraft}
-                        onChange={(e) => setPushTargetTabDraft(e.target.value)}
-                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
+                    <ImageAssetField
+                      value={newSponsorLogo}
+                      maxDimension={500}
+                      onChange={setNewSponsorLogo}
+                      onClear={() => setNewSponsorLogo('')}
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl text-white font-bold cursor-pointer"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      스폰서 추가
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {editorTab === 'sections' && (
+                <div className="space-y-2 max-h-[68vh] overflow-y-auto pr-1">
+                  <p className="font-extrabold text-slate-800">소개 페이지 섹션 순서 & 표시</p>
+                  {teamData.aboutSectionOrder.map((secKey, idx) => {
+                    const hidden = isHidden(`section-${secKey}`);
+                    return (
+                      <div
+                        key={secKey}
+                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
                       >
-                        <option value="about">소개 탭으로 이동</option>
-                        <option value="achievements">입상 탭으로 이동</option>
-                        <option value="gallery">사진 탭으로 이동</option>
-                        <option value="sponsors">스폰서 탭으로 이동</option>
-                        <option value="join">입단 탭으로 이동</option>
-                        <option value="members">팀원페이지로 이동</option>
-                      </select>
-                      <button
-                        type="submit"
-                        className="px-3 py-1.5 rounded-lg text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                        style={{ backgroundColor: primaryColor }}
-                      >
-                        <Send className="w-3 h-3" />
-                        <span>발송</span>
-                      </button>
-                    </div>
+                        <span className="font-bold text-slate-800 truncate">
+                          {idx + 1}. {SECTION_LABELS[secKey] || secKey}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSection(idx, -1)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === teamData.aboutSectionOrder.length - 1}
+                            onClick={() => moveSection(idx, 1)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleHiddenElement(`section-${secKey}`)}
+                            className={`p-1.5 rounded-lg border cursor-pointer ${
+                              hidden
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-white text-slate-700 border-slate-200'
+                            }`}
+                            title={hidden ? '섹션 보이기' : '섹션 숨기기'}
+                          >
+                            {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {editorTab === 'members' && (
+                <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+                  <form
+                    onSubmit={handleAddMemberDirectly}
+                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"
+                  >
+                    <p className="font-extrabold text-slate-800">승인 팀원 직접 등록</p>
+                    <input
+                      type="email"
+                      value={newMemberEmail}
+                      onChange={(e) => setNewMemberEmail(e.target.value)}
+                      placeholder="rider@gmail.com"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newMemberNickname}
+                      onChange={(e) => setNewMemberNickname(e.target.value)}
+                      placeholder="닉네임 (선택)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                    >
+                      팀원 승인 추가
+                    </button>
                   </form>
 
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
@@ -4029,10 +4129,10 @@ export default function App() {
             <form
               onSubmit={handleSaveStartupPopup}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3 text-xs max-h-[90vh] overflow-y-auto"
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold text-slate-900">앱 시작 팝업 세부 설정</h3>
+                <h3 className="text-base font-extrabold text-slate-900">앱 시작 팝업 설정</h3>
                 <button
                   type="button"
                   onClick={() => setShowStartupPopupConfigModal(false)}
@@ -4051,91 +4151,25 @@ export default function App() {
                 />
                 <span>앱 시작 시 안내 팝업 표시</span>
               </label>
-              <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(startupPopupDraft.oncePerSession)}
-                  onChange={(e) =>
-                    setStartupPopupDraft((prev) => ({ ...prev, oncePerSession: e.target.checked }))
-                  }
-                />
-                <span>세션당 1회만 자동 표시</span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">상단 배지</label>
-                  <input
-                    type="text"
-                    value={startupPopupDraft.badge || ''}
-                    onChange={(e) =>
-                      setStartupPopupDraft((prev) => ({ ...prev, badge: e.target.value }))
-                    }
-                    placeholder="APP NOTICE"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">이동할 탭</label>
-                  <select
-                    value={startupPopupDraft.ctaTab || 'gallery'}
-                    onChange={(e) =>
-                      setStartupPopupDraft((prev) => ({ ...prev, ctaTab: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
-                  >
-                    <option value="about">소개</option>
-                    <option value="achievements">입상</option>
-                    <option value="gallery">사진</option>
-                    <option value="sponsors">스폰서</option>
-                    <option value="join">입단</option>
-                    <option value="members">팀원페이지</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">팝업 제목</label>
-                <input
-                  type="text"
-                  value={startupPopupDraft.title || ''}
-                  onChange={(e) =>
-                    setStartupPopupDraft((prev) => ({ ...prev, title: e.target.value }))
-                  }
-                  placeholder="팝업 제목"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">팝업 안내 내용</label>
-                <textarea
-                  rows={3}
-                  value={startupPopupDraft.message || ''}
-                  onChange={(e) =>
-                    setStartupPopupDraft((prev) => ({ ...prev, message: e.target.value }))
-                  }
-                  placeholder="팝업 안내 내용"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">버튼 문구</label>
-                <input
-                  type="text"
-                  value={startupPopupDraft.ctaText || ''}
-                  onChange={(e) =>
-                    setStartupPopupDraft((prev) => ({ ...prev, ctaText: e.target.value }))
-                  }
-                  placeholder="사진 갤러리 보기"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
-                />
-              </div>
-              <ImageAssetField
-                label="팝업 이미지 (선택)"
-                value={startupPopupDraft.image || ''}
-                maxDimension={900}
-                onChange={(val) => setStartupPopupDraft((prev) => ({ ...prev, image: val }))}
-                onClear={() => setStartupPopupDraft((prev) => ({ ...prev, image: '' }))}
+              <input
+                type="text"
+                value={startupPopupDraft.title || ''}
+                onChange={(e) =>
+                  setStartupPopupDraft((prev) => ({ ...prev, title: e.target.value }))
+                }
+                placeholder="팝업 제목"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
               />
-              <div className="flex justify-end gap-2 pt-1">
+              <textarea
+                rows={3}
+                value={startupPopupDraft.message || ''}
+                onChange={(e) =>
+                  setStartupPopupDraft((prev) => ({ ...prev, message: e.target.value }))
+                }
+                placeholder="팝업 안내 내용"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+              />
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowStartupPopupConfigModal(false)}
@@ -4162,52 +4196,41 @@ export default function App() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl"
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
             >
-              {teamData.startupPopup.image && (
-                <div className="h-44 bg-slate-100">
-                  <img
-                    src={teamData.startupPopup.image}
-                    alt={teamData.startupPopup.title || '팝업 이미지'}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              )}
-              <div className="p-6 space-y-4">
-                <span
-                  className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold text-white"
+              <span
+                className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold text-white"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {teamData.startupPopup.badge || 'APP NOTICE'}
+              </span>
+              <h3 className="text-xl font-extrabold text-slate-900">
+                {teamData.startupPopup.title}
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {teamData.startupPopup.message}
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStartupPopupModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  닫기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (teamData.startupPopup.ctaTab) {
+                      setActiveTab(teamData.startupPopup.ctaTab);
+                    }
+                    setShowStartupPopupModal(false);
+                  }}
+                  className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
                   style={{ backgroundColor: primaryColor }}
                 >
-                  {teamData.startupPopup.badge || 'APP NOTICE'}
-                </span>
-                <h3 className="text-xl font-extrabold text-slate-900">
-                  {teamData.startupPopup.title}
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {teamData.startupPopup.message}
-                </p>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowStartupPopupModal(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
-                  >
-                    닫기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (teamData.startupPopup.ctaTab) {
-                        setActiveTab(teamData.startupPopup.ctaTab);
-                      }
-                      setShowStartupPopupModal(false);
-                    }}
-                    className="px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    {teamData.startupPopup.ctaText || '바로가기'}
-                  </button>
-                </div>
+                  {teamData.startupPopup.ctaText || '바로가기'}
+                </button>
               </div>
             </div>
           </div>
