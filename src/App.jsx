@@ -167,24 +167,30 @@ const INITIAL_TEAM_DATA = {
     {
       id: 'ph-1',
       category: '정기라이딩',
+      title: '2025.05.10 남산-북악 새벽 정기 라이딩',
       caption: '새벽 남산-북악 업힐 정기 훈련 팩',
       date: '2025.05.10',
+      driveUrl: 'https://drive.google.com',
       image:
         'https://images.unsplash.com/photo-1517649763962-0c623066013b?auto=format&fit=crop&w=800&q=80'
     },
     {
       id: 'ph-2',
       category: '대회스냅',
+      title: '2025 설악 그란폰도 대회 스냅 앨범',
       caption: '설악 그란폰도 구룡령 정상 통과 스냅',
       date: '2025.05.18',
+      driveUrl: 'https://drive.google.com',
       image:
         'https://images.unsplash.com/photo-1541625602330-2277a4c46182?auto=format&fit=crop&w=800&q=80'
     },
     {
       id: 'ph-3',
       category: '투어',
+      title: '제주 환상자전거길 1박 2일 투어 앨범',
       caption: '제주도 환상자전거길 1박 2일 팀 투어',
       date: '2025.04.22',
+      driveUrl: 'https://drive.google.com',
       image:
         'https://images.unsplash.com/photo-1507035895480-2b3156c31fc8?auto=format&fit=crop&w=800&q=80'
     }
@@ -769,8 +775,10 @@ export default function App() {
   const [newAchRank, setNewAchRank] = useState('');
   const [newAchRider, setNewAchRider] = useState('');
   const [newAchImage, setNewAchImage] = useState('');
+  const [newPhotoTitle, setNewPhotoTitle] = useState('');
   const [newPhotoCaption, setNewPhotoCaption] = useState('');
   const [newPhotoCategory, setNewPhotoCategory] = useState('정기라이딩');
+  const [newPhotoDriveUrl, setNewPhotoDriveUrl] = useState('');
   const [newPhotoImage, setNewPhotoImage] = useState('');
 
   const [showRoleModal, setShowRoleModal] = useState(false);
@@ -1471,7 +1479,15 @@ export default function App() {
 
   const handleAddPhoto = (e) => {
     e.preventDefault();
-    if (!isPhotoUploader || !newPhotoCaption.trim()) return;
+    if (!isPhotoUploader || (!newPhotoTitle.trim() && !newPhotoCaption.trim())) return;
+    const rawDrive = newPhotoDriveUrl.trim();
+    const normalizedDriveUrl = rawDrive
+      ? /^https?:\/\//i.test(rawDrive)
+        ? rawDrive
+        : `https://${rawDrive}`
+      : 'https://drive.google.com';
+    const finalTitle = newPhotoTitle.trim() || newPhotoCaption.trim();
+    const finalCaption = newPhotoCaption.trim() || finalTitle;
     markEdited();
     setTeamData((prev) => ({
       ...prev,
@@ -1479,8 +1495,10 @@ export default function App() {
         {
           id: `ph-${Date.now()}`,
           category: newPhotoCategory,
-          caption: newPhotoCaption.trim(),
-          date: '최근 등록',
+          title: finalTitle,
+          caption: finalCaption,
+          date: new Date().toLocaleDateString('ko-KR'),
+          driveUrl: normalizedDriveUrl,
           image:
             newPhotoImage ||
             'https://images.unsplash.com/photo-1517649763962-0c623066013b?auto=format&fit=crop&w=800&q=80'
@@ -1488,10 +1506,25 @@ export default function App() {
         ...prev.gallery
       ]
     }));
+    setNewPhotoTitle('');
     setNewPhotoCaption('');
+    setNewPhotoDriveUrl('');
     setNewPhotoImage('');
     setGalleryPage(1);
-    showToast('갤러리에 새 사진이 추가되었습니다.');
+    showToast('새 대표 사진과 구글 드라이브 폴더가 등록되었습니다.');
+  };
+
+  const handleDeletePhoto = (photoId) => {
+    if (!isPhotoUploader) return;
+    markEdited();
+    setTeamData((prev) => ({
+      ...prev,
+      gallery: prev.gallery.filter((item) => item.id !== photoId)
+    }));
+    if (selectedPhoto?.id === photoId) {
+      setSelectedPhoto(null);
+    }
+    showToast('갤러리 앨범이 삭제되었습니다.');
   };
 
   const handleAddCustomImage = (e) => {
@@ -2477,12 +2510,206 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-2xl font-extrabold text-slate-900">
-                        팀 라이딩 & 대회 갤러리
+                        팀 라이딩 & 대회 갤러리 (구글 드라이브 연동)
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        핸드폰 갤러리 보기 · 페이지당 최대 {PHOTOS_PER_PAGE}장 (총{' '}
-                        {teamData.gallery.length}장)
+                        각 앨범의 대표 사진을 누르면 연결된 구글 드라이브 폴더로 바로 이동합니다 · 페이지당 최대 {PHOTOS_PER_PAGE}개 (총 {teamData.gallery.length}개)
                       </p>
+                    </div>
+                  </div>
+
+                  {isPhotoUploader && (
+                    <form
+                      onSubmit={handleAddPhoto}
+                      className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-slate-800">
+                          대표 사진 + 구글 드라이브 폴더 등록 ({getRoleTitleForEmail(currentUser?.email, currentUser?.role)})
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          한 페이지당 {PHOTOS_PER_PAGE}개 표시
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <select
+                          value={newPhotoCategory}
+                          onChange={(e) => setNewPhotoCategory(e.target.value)}
+                          className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                        >
+                          <option value="정기라이딩">정기라이딩</option>
+                          <option value="대회스냅">대회스냅</option>
+                          <option value="투어">투어</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={newPhotoTitle}
+                          onChange={(e) => setNewPhotoTitle(e.target.value)}
+                          placeholder="사진 앨범 제목 (예: 2025.05.10 남산 정기라이딩)"
+                          className="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={newPhotoCaption}
+                          onChange={(e) => setNewPhotoCaption(e.target.value)}
+                          placeholder="간단한 사진 설명 (선택)"
+                          className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <input
+                          type="url"
+                          value={newPhotoDriveUrl}
+                          onChange={(e) => setNewPhotoDriveUrl(e.target.value)}
+                          placeholder="구글 드라이브 폴더 링크 (https://drive.google.com/drive/folders/...)"
+                          className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                        <div className="flex-1">
+                          <ImageAssetField
+                            label="대표 사진 선택"
+                            value={newPhotoImage}
+                            maxDimension={1000}
+                            onChange={setNewPhotoImage}
+                            onClear={() => setNewPhotoImage('')}
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="px-5 py-2.5 rounded-xl text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                          style={{ backgroundColor: primaryColor }}
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>앨범 카드 추가</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="bg-white rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+                      {paginatedGalleryPhotos.map((ph) => {
+                        const albumTitle = ph.title || ph.caption || '라이딩 앨범';
+                        const driveHref = ph.driveUrl || 'https://drive.google.com';
+                        return (
+                          <div
+                            key={ph.id}
+                            className="group bg-slate-50 rounded-2xl overflow-hidden border border-slate-200 flex flex-col justify-between shadow-2xs hover:shadow-md transition"
+                          >
+                            <div>
+                              <div
+                                onClick={() => {
+                                  if (canInlineEdit) {
+                                    openImageEditor({
+                                      title: `'${albumTitle}' 대표 사진 교체`,
+                                      value: ph.image,
+                                      maxDimension: 1000,
+                                      onSave: (val) => {
+                                        markEdited();
+                                        setTeamData((prev) => ({
+                                          ...prev,
+                                          gallery: prev.gallery.map((item) =>
+                                            item.id === ph.id ? { ...item, image: val } : item
+                                          )
+                                        }));
+                                        showToast('대표 사진이 교체되었습니다.');
+                                      }
+                                    });
+                                  } else {
+                                    setSelectedPhoto(ph);
+                                  }
+                                }}
+                                className="relative aspect-[4/3] bg-slate-200 overflow-hidden cursor-pointer"
+                              >
+                                <img
+                                  src={ph.image}
+                                  alt={albumTitle}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                />
+                                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-slate-950/75 text-white text-[10px] font-bold">
+                                  #{ph.category}
+                                </span>
+                                {isPhotoUploader && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeletePhoto(ph.id);
+                                    }}
+                                    title="앨범 삭제"
+                                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-950/80 hover:bg-red-600 text-white cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {canInlineEdit && (
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-slate-950/85 text-white text-[10px] font-bold flex items-center gap-1 shadow">
+                                    <Upload className="w-2.5 h-2.5 text-sky-400" />
+                                    대표사진 교체
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="p-3 space-y-1">
+                                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 line-clamp-1">
+                                  <EditableText
+                                    value={albumTitle}
+                                    canEdit={canInlineEdit}
+                                    onSave={(val) => {
+                                      markEdited();
+                                      setTeamData((prev) => ({
+                                        ...prev,
+                                        gallery: prev.gallery.map((item) =>
+                                          item.id === ph.id ? { ...item, title: val } : item
+                                        )
+                                      }));
+                                    }}
+                                  />
+                                </h3>
+                                <p className="text-[11px] text-slate-500 line-clamp-1">
+                                  <EditableText
+                                    value={ph.caption}
+                                    canEdit={canInlineEdit}
+                                    onSave={(val) => {
+                                      markEdited();
+                                      setTeamData((prev) => ({
+                                        ...prev,
+                                        gallery: prev.gallery.map((item) =>
+                                          item.id === ph.id ? { ...item, caption: val } : item
+                                        )
+                                      }));
+                                    }}
+                                  />
+                                </p>
+                                <p className="text-[10px] text-slate-400">{ph.date}</p>
+                              </div>
+                            </div>
+
+                            <div className="px-3 pb-3">
+                              <EditableLink
+                                href={driveHref}
+                                label="구글 드라이브 폴더 열기"
+                                canEdit={canInlineEdit}
+                                onSave={(nextUrl) => {
+                                  markEdited();
+                                  setTeamData((prev) => ({
+                                    ...prev,
+                                    gallery: prev.gallery.map((item) =>
+                                      item.id === ph.id ? { ...item, driveUrl: nextUrl } : item
+                                    )
+                                  }));
+                                  showToast('구글 드라이브 폴더 링크가 수정되었습니다.');
+                                }}
+                                className="w-full py-2 px-2.5 rounded-xl bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-extrabold text-slate-800 hover:text-blue-700 inline-flex items-center justify-center gap-1 transition"
+                              >
+                                <span>구글 드라이브 폴더</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </EditableLink>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -3528,7 +3755,7 @@ export default function App() {
               <div className="relative bg-slate-900">
                 <img
                   src={selectedPhoto.image}
-                  alt={selectedPhoto.caption}
+                  alt={selectedPhoto.title || selectedPhoto.caption}
                   className="w-full max-h-[65vh] object-contain mx-auto"
                 />
                 <button
@@ -3539,23 +3766,38 @@ export default function App() {
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="p-5 flex items-center justify-between gap-4">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <span className="text-xs font-bold text-blue-600">
-                    #{selectedPhoto.category}
+                    #{selectedPhoto.category} · 대표 사진
                   </span>
                   <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
-                    {selectedPhoto.caption}
+                    {selectedPhoto.title || selectedPhoto.caption}
                   </h3>
+                  {selectedPhoto.caption && selectedPhoto.title && (
+                    <p className="text-xs text-slate-600 mt-0.5">{selectedPhoto.caption}</p>
+                  )}
                   <p className="text-xs text-slate-400 mt-1">{selectedPhoto.date}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedPhoto(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
-                >
-                  닫기
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={selectedPhoto.driveUrl || 'https://drive.google.com'}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-4 py-2 rounded-xl text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    <span>구글 드라이브 폴더 열기</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPhoto(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  >
+                    닫기
+                  </button>
+                </div>
               </div>
             </div>
           </div>
