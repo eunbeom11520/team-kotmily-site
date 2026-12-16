@@ -62,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.6';
+const APP_VERSION = 'v1.5.8';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -1089,15 +1089,10 @@ export default function App() {
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
-  // 로그인 전에는 공개 문서(state_PUBLIC_MAIN)를 구독하고, 관리자 로그인 후 복구 키가 확정되면 해당 키 문서를 구독합니다.
-  const activeFirestoreDocId = React.useMemo(() => {
-    if (!isAdmin) return 'state_PUBLIC_MAIN';
-    const safeKey = (recoveryKey || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, '_');
-    return safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
-  }, [isAdmin, recoveryKey]);
+  // 모든 방문자(비로그인/일반 계정/팀원/관리자)가 동일한 공용 사이트 데이터를 읽습니다.
+  // 복구 키를 데이터 문서 경로에 사용하면 관리자와 다른 방문자가 서로 다른 문서를 보게 되므로
+  // 공용 사이트 상태는 항상 state_PUBLIC_MAIN 한 곳을 기준으로 합니다.
+  const activeFirestoreDocId = 'state_PUBLIC_MAIN';
 
   useEffect(() => {
     const config = getFirebaseEnvConfig();
@@ -1158,9 +1153,12 @@ export default function App() {
           setSaveErrorDetail('');
         },
         (err) => {
-          setIsFirestoreReady(true);
+          setIsFirestoreReady(false);
           setSaveStatus('error');
-          setSaveErrorDetail(err?.message || '실시간 저장소 연결을 확인해 주세요.');
+          const readErrorMessage = err?.code === 'permission-denied'
+            ? '공용 클라우드 데이터를 읽을 권한이 없습니다. Firestore 보안 규칙에서 team_velo_public/state_PUBLIC_MAIN 읽기를 허용해야 합니다.'
+            : (err?.message || '실시간 저장소 연결을 확인해 주세요.');
+          setSaveErrorDetail(readErrorMessage);
         }
       );
 
@@ -1298,11 +1296,10 @@ export default function App() {
       }, 6000);
 
       try {
-        const safeKey = (isAdmin ? recoveryKey : '')
-          .trim()
-          .toUpperCase()
-          .replace(/[^A-Z0-9_-]/g, '_');
-        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        // 공용 사이트 데이터는 모든 계정이 같은 문서를 사용합니다.
+        // safeKey는 기존 저장 코드에서 정의되지 않아 클라우드 쓰기 전에 예외가 발생하던 문제를 수정합니다.
+        const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
+        const targetDocId = 'state_PUBLIC_MAIN';
         const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
         await setDoc(
           docRef,
@@ -1331,7 +1328,7 @@ export default function App() {
         setSaveErrorDetail(localOk ? '' : localErrMsg);
         showToast(
           localOk
-            ? '저장 완료되었습니다. (100%)'
+            ? '클라우드 저장 완료되었습니다. (100%)'
             : '클라우드는 저장되었으나 로컬 저장 공간이 부족합니다.'
         );
       } catch (err) {
@@ -1860,8 +1857,7 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(nextTitles));
       if (firebaseAuthState?.db && isFirestoreReady) {
-        const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
-        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        const targetDocId = 'state_PUBLIC_MAIN';
         await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
           roleTitles: nextTitles,
           updatedAt: new Date().toISOString()
@@ -1912,8 +1908,7 @@ export default function App() {
       localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(nextMap));
       localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
       if (firebaseAuthState?.db && isFirestoreReady) {
-        const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
-        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        const targetDocId = 'state_PUBLIC_MAIN';
         await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
           memberTitleMap: nextMap,
           knownAccounts: nextAccounts,
