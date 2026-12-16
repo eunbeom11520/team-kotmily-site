@@ -47,6 +47,7 @@ import {
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
+const MEMBER_DEMO_EMAIL = 'member@team.com';
 const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
 const STORAGE_FULL_DATA_KEY = 'team_velo_full_data_v1';
 const STORAGE_ROLE_TITLES_KEY = 'team_velo_role_titles_v1';
@@ -61,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.0';
+const APP_VERSION = 'v1.5.1';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -100,13 +101,12 @@ const SECTION_LABELS = {
 const generateRandomRecoveryKey = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const pickBlock = (len) => {
-    const values = new Uint32Array(len);
-    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-      window.crypto.getRandomValues(values);
-    } else {
-      for (let i = 0; i < len; i += 1) values[i] = Math.floor(Math.random() * 0xffffffff);
+    let out = '';
+    for (let i = 0; i < len; i += 1) {
+      const idx = Math.floor(Math.random() * chars.length);
+      out += chars[idx];
     }
-    return Array.from(values, (value) => chars[value % chars.length]).join('');
+    return out;
   };
   return `KOTMILY-${pickBlock(4)}-${pickBlock(4)}`;
 };
@@ -263,12 +263,8 @@ const INITIAL_TEAM_DATA = {
 // 대용량 이미지로 인한 스토리지/문서 초과를 줄이기 위해 압축 기준을 보수적으로 설정합니다.
 const readImageFileAsDataUrl = (file, maxDimension = 900) =>
   new Promise((resolve, reject) => {
-    if (!file || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
-      reject(new Error('JPG, PNG, WEBP, GIF 이미지 파일만 업로드할 수 있습니다.'));
-      return;
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      reject(new Error('이미지 파일은 15MB 이하만 업로드할 수 있습니다.'));
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('이미지 파일만 업로드할 수 있습니다.'));
       return;
     }
     const reader = new FileReader();
@@ -277,7 +273,6 @@ const readImageFileAsDataUrl = (file, maxDimension = 900) =>
       img.onload = () => {
         try {
           let { width, height } = img;
-          if (!width || !height) throw new Error('이미지 크기를 확인할 수 없습니다.');
           if (width > maxDimension || height > maxDimension) {
             if (width > height) {
               height = Math.round((height * maxDimension) / width);
@@ -291,7 +286,6 @@ const readImageFileAsDataUrl = (file, maxDimension = 900) =>
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('이미지 처리 기능을 사용할 수 없습니다.');
           ctx.drawImage(img, 0, 0, width, height);
           const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
           const quality = outputType === 'image/jpeg' ? 0.78 : 0.9;
@@ -699,11 +693,7 @@ export default function App() {
   const [showRecoveryKeyModal, setShowRecoveryKeyModal] = useState(false);
   const [saveRequestSeq, setSaveRequestSeq] = useState(0);
 
-  // 저장 요청 effect가 오래된 렌더의 상태를 저장하지 않도록 최신 데이터를 보관합니다.
-  const saveSnapshotRef = useRef(null);
-
   const isDirtyRef = useRef(false);
-  const editRevisionRef = useRef(0);
   const toastTimerRef = useRef(null);
   const lastAutoNotifSignatureRef = useRef('');
 
@@ -711,9 +701,13 @@ export default function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [adminEmails, setAdminEmails] = useState([DEFAULT_ADMIN_EMAIL]);
-  const [approvedMembers, setApprovedMembers] = useState([DEFAULT_ADMIN_EMAIL]);
+  const [approvedMembers, setApprovedMembers] = useState([
+    DEFAULT_ADMIN_EMAIL,
+    MEMBER_DEMO_EMAIL
+  ]);
   const [memberNicknames, setMemberNicknames] = useState({
-    [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER
+    [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
+    [MEMBER_DEMO_EMAIL]: '라이더 멤버'
   });
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [roleTitles, setRoleTitles] = useState(() => {
@@ -838,7 +832,10 @@ export default function App() {
         },
         footerInfo: {
           ...INITIAL_TEAM_DATA.footerInfo,
-          ...(parsed.footerInfo || {})
+          ...(parsed.footerInfo || {}),
+          version: parsed.footerInfo?.version === 'v1.5.0'
+            ? APP_VERSION
+            : (parsed.footerInfo?.version || APP_VERSION)
         }
       };
     } catch {
@@ -898,7 +895,6 @@ export default function App() {
   const accentColor = teamData.accentColor || '#f59e0b';
 
   const markEdited = () => {
-    editRevisionRef.current += 1;
     isDirtyRef.current = true;
   };
 
@@ -1200,24 +1196,9 @@ export default function App() {
     }
   }, [activeFirestoreDocId]);
 
-  // 렌더마다 최신 저장 데이터를 ref에 반영합니다.
-  saveSnapshotRef.current = {
-    isAdmin, recoveryKey, teamData, roleTitles, memberTitleMap, notificationHistory, autoNotifRules,
-    firebaseAuthState, isFirestoreReady, isApprovedMember, adminEmails, approvedMembers,
-    memberNicknames, accessRequests, memberPosts
-  };
-
   // 명시적 저장 요청(saveRequestSeq)이 있을 때만 로컬 및 클라우드에 저장합니다.
   useEffect(() => {
     if (saveRequestSeq === 0) return;
-    const snapshot = saveSnapshotRef.current;
-    if (!snapshot) return;
-    const {
-      isAdmin, recoveryKey, teamData, roleTitles, memberTitleMap, notificationHistory, autoNotifRules,
-      firebaseAuthState, isFirestoreReady, isApprovedMember, adminEmails, approvedMembers,
-      memberNicknames, accessRequests, memberPosts
-    } = snapshot;
-    const saveRevision = editRevisionRef.current;
 
     let cancelled = false;
     const runExplicitSave = async () => {
@@ -1253,7 +1234,7 @@ export default function App() {
           setSaveErrorDetail(localErrMsg);
           showToast(`저장 오류: ${localErrMsg}`);
         } else {
-          if (editRevisionRef.current === saveRevision) isDirtyRef.current = false;
+          isDirtyRef.current = false;
           setSaveProgress(100);
           setSaveStatus('saved');
           setSaveErrorDetail('');
@@ -1325,7 +1306,7 @@ export default function App() {
         );
         clearTimeout(stallTimer);
         if (cancelled) return;
-        if (editRevisionRef.current === saveRevision) isDirtyRef.current = false;
+        isDirtyRef.current = false;
         setSaveProgress(100);
         setSaveStatus(localOk ? 'saved' : 'error');
         setSaveErrorDetail(localOk ? '' : localErrMsg);
@@ -1803,6 +1784,17 @@ export default function App() {
     setNewCustomImgCaption('');
     setNewCustomImgUrl('');
     showToast('새 이미지가 소개 영역에 추가되었습니다.');
+  };
+
+  const moveSponsor = (index, direction) => {
+    markEdited();
+    setTeamData((prev) => {
+      const nextSponsors = [...(prev.sponsors || [])];
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= nextSponsors.length) return prev;
+      [nextSponsors[index], nextSponsors[targetIndex]] = [nextSponsors[targetIndex], nextSponsors[index]];
+      return { ...prev, sponsors: nextSponsors };
+    });
   };
 
   const handleAddSponsor = (e) => {
@@ -3155,7 +3147,7 @@ export default function App() {
               {activeTab === 'sponsors' && (
                 <div className="space-y-6">
                   <h2 className="text-2xl font-extrabold text-slate-900">공식 후원사 및 파트너</h2>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="grid grid-cols-1 gap-6">
                     {teamData.sponsors.map((sp) => (
                       <div
                         key={sp.id}
@@ -3911,6 +3903,22 @@ export default function App() {
                 </div>
               )}
 
+              {editorTab === 'content' && (
+                <div className="mt-3 p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <p className="font-extrabold text-slate-800">스폰서 표시 순서</p>
+                  <p className="text-xs text-slate-500">위·아래 버튼으로 순서를 바꾸세요. 위쪽 항목이 스폰서 페이지에서 먼저 표시됩니다.</p>
+                  {(teamData.sponsors || []).map((sp, idx) => (
+                    <div key={sp.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-slate-200">
+                      <span className="min-w-0 truncate text-sm font-bold text-slate-800">{idx + 1}. {sp.name}</span>
+                      <div className="flex gap-1 shrink-0">
+                        <button type="button" disabled={idx === 0} onClick={() => moveSponsor(idx, -1)} aria-label={`${sp.name} 위로 이동`} className="p-1.5 rounded-lg border border-slate-200 disabled:opacity-35 cursor-pointer"><ArrowUp className="w-4 h-4" /></button>
+                        <button type="button" disabled={idx === teamData.sponsors.length - 1} onClick={() => moveSponsor(idx, 1)} aria-label={`${sp.name} 아래로 이동`} className="p-1.5 rounded-lg border border-slate-200 disabled:opacity-35 cursor-pointer"><ArrowDown className="w-4 h-4" /></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {editorTab === 'sections' && (
                 <div className="space-y-2 max-h-[68vh] overflow-y-auto pr-1">
                   <p className="font-extrabold text-slate-800">소개 페이지 섹션 순서 & 표시</p>
@@ -4053,7 +4061,7 @@ export default function App() {
               <span className="px-2 py-0.5 rounded-md bg-slate-100 font-bold text-slate-700">
                 버전{' '}
                 <EditableText
-                  value={teamData.footerInfo?.version || APP_VERSION}
+                  value={teamData.footerInfo?.version === 'v1.5.0' ? APP_VERSION : (teamData.footerInfo?.version || APP_VERSION)}
                   canEdit={canInlineEdit}
                   onSave={(val) => {
                     markEdited();
