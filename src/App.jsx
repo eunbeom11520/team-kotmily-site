@@ -62,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.5';
+const APP_VERSION = 'v1.5.6';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -886,17 +886,23 @@ export default function App() {
   };
 
   const isAdmin = currentUser?.role === 'admin';
-  const currentRoleKey = currentUser?.role === 'guest'
-    ? 'general'
-    : currentUser?.email
-      ? memberTitleMap[currentUser.email.trim().toLowerCase()] ||
-        (adminEmails.includes(currentUser.email.trim().toLowerCase()) ? 'leader' : 'member')
-      : 'member';
-  const isPhotoUploader = isAdmin || (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
-  const isApprovedMember =
-    currentUser?.role === 'admin' ||
-    (currentUser?.role === 'member' && currentRoleKey !== 'general') ||
-    (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
+  const normalizedCurrentEmail = (currentUser?.email || '').trim().toLowerCase();
+  const hasExplicitRoleAssignment = Boolean(normalizedCurrentEmail &&
+    (Object.prototype.hasOwnProperty.call(memberTitleMap, normalizedCurrentEmail) ||
+     Object.prototype.hasOwnProperty.call(knownAccounts, normalizedCurrentEmail)));
+  const currentRoleKey = currentUser?.role === 'admin' || adminEmails.includes(normalizedCurrentEmail)
+    ? 'leader'
+    : hasExplicitRoleAssignment
+      ? (memberTitleMap[normalizedCurrentEmail] || knownAccounts[normalizedCurrentEmail]?.titleKey || 'general')
+      : currentUser?.role === 'guest'
+        ? 'general'
+        : currentUser?.email
+          ? 'member'
+          : 'member';
+  const isPhotoUploader = isAdmin || currentRoleKey === 'photo';
+  const isApprovedMember = currentUser?.role === 'admin' ||
+    (Boolean(currentUser?.email) && currentRoleKey !== 'general' &&
+      (currentUser?.role === 'member' || hasExplicitRoleAssignment || currentRoleKey === 'photo' || currentRoleKey === 'leader' || currentRoleKey === 'executive'));
   const canInlineEdit = isAdmin && inlineEditEnabled;
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
