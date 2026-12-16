@@ -62,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.8';
+const APP_VERSION = 'v1.5.9';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -3201,11 +3201,11 @@ export default function App() {
               {activeTab === 'sponsors' && (
                 <div className="space-y-6">
                   <h2 className="text-2xl font-extrabold text-slate-900">공식 후원사 및 파트너</h2>
-                  <div className="grid grid-cols-1 gap-6">
+                  <div className="grid grid-cols-2 gap-4 sm:gap-6">
                     {teamData.sponsors.map((sp) => (
                       <div
                         key={sp.id}
-                        className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col justify-between space-y-4"
+                        className="min-w-0 bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-xs flex flex-col justify-between space-y-4"
                       >
                         <div className="space-y-2">
                           <span
@@ -3255,7 +3255,7 @@ export default function App() {
                                   }
                                 });
                               }}
-                              className={`h-16 rounded-xl bg-slate-50 border border-slate-100 p-2 flex items-center justify-center ${
+                              className={`h-24 sm:h-28 w-full rounded-xl bg-slate-50 border border-slate-100 p-2 flex items-center justify-center overflow-hidden ${
                                 canInlineEdit
                                   ? 'cursor-pointer ring-1 ring-dashed ring-sky-400'
                                   : ''
@@ -3265,7 +3265,7 @@ export default function App() {
                                 <img
                                   src={sp.logoImage}
                                   alt={`${sp.name} 로고`}
-                                  className="max-h-full max-w-full object-contain"
+                                  className="w-full h-full object-contain"
                                 />
                               ) : (
                                 <span className="text-[11px] font-bold text-slate-400">
@@ -4057,17 +4057,7 @@ export default function App() {
               <span className="text-slate-300">·</span>
               <span className="px-2 py-0.5 rounded-md bg-slate-100 font-bold text-slate-700">
                 버전{' '}
-                <EditableText
-                  value={teamData.footerInfo?.version === 'v1.5.0' ? APP_VERSION : (teamData.footerInfo?.version || APP_VERSION)}
-                  canEdit={canInlineEdit}
-                  onSave={(val) => {
-                    markEdited();
-                    setTeamData((prev) => ({
-                      ...prev,
-                      footerInfo: { ...prev.footerInfo, version: val }
-                    }));
-                  }}
-                />
+{APP_VERSION}
               </span>
               <span className="text-slate-300">·</span>
               <span>
