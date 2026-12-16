@@ -25,10 +25,15 @@ messaging.onBackgroundMessage((payload) => {
   self.registration.showNotification(
     notification.title || data.title || "Team Kotmily",
     {
-      body: notification.body || data.body || "새로운 알림이 도착했습니다.",
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      data: { url: data.url || "/" }
+      body:
+        notification.body ||
+        data.body ||
+        "새로운 알림이 도착했습니다.",
+      icon: "./team-logo.png",
+      badge: "./team-logo.png",
+      data: {
+        url: data.url || "./"
+      }
     }
   );
 });
@@ -37,8 +42,8 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
   const targetUrl = new URL(
-    event.notification.data?.url || "/",
-    self.location.origin
+    event.notification.data?.url || "./",
+    self.registration.scope
   ).href;
 
   event.waitUntil(
@@ -48,7 +53,7 @@ self.addEventListener("notificationclick", (event) => {
     }).then((windowClients) => {
       for (const client of windowClients) {
         if (
-          client.url.startsWith(self.location.origin) &&
+          client.url.startsWith(self.registration.scope) &&
           "focus" in client
         ) {
           return client.focus();
