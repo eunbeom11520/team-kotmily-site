@@ -62,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.1';
+const APP_VERSION = 'v1.5.4';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -3407,6 +3407,7 @@ export default function App() {
 
               {activeTab === 'members' && (
                 <div className="space-y-6">
+                  {isApprovedMember && (
                   <div
                     className="rounded-2xl px-5 py-4 text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     style={{ backgroundColor: primaryColor }}
@@ -3457,6 +3458,7 @@ export default function App() {
                       <ExternalLink className="w-3.5 h-3.5" />
                     </EditableLink>
                   </div>
+                  )}
 
                   {!isApprovedMember ? (
                     <div className="max-w-lg mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-xs text-center space-y-4">
@@ -3464,36 +3466,15 @@ export default function App() {
                         <Lock className="w-7 h-7" />
                       </div>
                       <h2 className="text-xl font-extrabold text-slate-900">
-                        승인된 팀원 전용 페이지입니다
+                        팀원 이상 전용 페이지입니다
                       </h2>
                       <p className="text-sm text-slate-500">
                         {currentUser?.email
-                          ? `${currentUserDisplayName} 계정은 아직 승인 대기 중입니다. 관리자에게 승인 요청을 보낼 수 있습니다.`
+                          ? `${currentUserDisplayName} 계정은 일반 호칭입니다. 팀원페이지는 팀원 이상의 호칭을 가진 계정만 이용할 수 있습니다.`
                           : '구글 로그인 후 승인된 팀원만 이용할 수 있습니다.'}
                       </p>
                       {currentUser?.email ? (
-                        <form onSubmit={handleSendAccessRequest} className="space-y-3 text-left">
-                          <input
-                            type="text"
-                            value={requestNote}
-                            onChange={(e) => setRequestNote(e.target.value)}
-                            placeholder="관리자에게 남길 요청 메모 (선택)"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                          />
-                          <button
-                            type="submit"
-                            className="w-full py-3 rounded-xl text-white font-extrabold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                            style={{ backgroundColor: primaryColor }}
-                          >
-                            <Send className="w-4 h-4" />
-                            <span>관리자에게 승인 요청 보내기</span>
-                          </button>
-                          {requestSentMessage && (
-                            <p className="text-xs font-bold text-emerald-700 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-                              {requestSentMessage}
-                            </p>
-                          )}
-                        </form>
+                        <p className="text-sm text-slate-500">팀원페이지는 팀원 이상의 호칭을 가진 계정만 이용할 수 있습니다.</p>
                       ) : (
                         <button
                           type="button"
@@ -4024,45 +4005,7 @@ export default function App() {
                     </button>
                   </form>
 
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                    <p className="font-extrabold text-slate-800">
-                      승인 대기 신청 ({accessRequests.length}건)
-                    </p>
-                    {accessRequests.length === 0 ? (
-                      <p className="text-slate-400">접수된 신청이 없습니다.</p>
-                    ) : (
-                      accessRequests.map((req) => (
-                        <div
-                          key={req.id}
-                          className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-slate-900 truncate">{req.email}</span>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                req.status === 'approved'
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : 'bg-amber-100 text-amber-700'
-                              }`}
-                            >
-                              {req.status === 'approved' ? '승인됨' : '대기중'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600">{req.note}</p>
-                          {req.status !== 'approved' && (
-                            <button
-                              type="button"
-                              onClick={() => handleApproveRequest(req)}
-                              className="w-full py-1.5 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              <span>승인 처리</span>
-                            </button>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
+
                 </div>
               )}
             </aside>
