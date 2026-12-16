@@ -45,18 +45,8 @@ import {
   onAuthStateChanged
 } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
-
-import {
-  getFunctions,
-  httpsCallable
-} from 'firebase/functions';
-
-import {
-  getMessaging,
-  getToken,
-  isSupported
-} from 'firebase/messaging';
-
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
@@ -929,6 +919,58 @@ export default function App() {
     if (targetAudience === 'admins') return isAdmin;
     if (targetAudience === 'members') return isApprovedMember;
     return true;
+  };
+
+  // 브라우저 푸시 알림 등록: 기존 웹앱 알림 기능은 그대로 유지
+  const enablePushNotifications = async () => {
+    try {
+      if (!firebaseAuthState.enabled || !firebaseAuthState.auth?.currentUser) {
+        showToast('먼저 Google 계정으로 로그인해 주세요.');
+        return;
+      }
+
+      if (!('serviceWorker' in navigator) || !('Notification' in window)) {
+        showToast('이 브라우저는 푸시 알림을 지원하지 않습니다.');
+        return;
+      }
+
+      if (!(await isSupported())) {
+        showToast('이 브라우저에서는 푸시 알림을 사용할 수 없습니다.');
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        showToast('브라우저 설정에서 알림을 허용해 주세요.');
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.register('./firebase-messaging-sw.js');
+      const app = getApps()[0];
+      if (!app) {
+        showToast('Firebase 초기화가 완료되지 않았습니다. 페이지를 새로고침해 주세요.');
+        return;
+      }
+
+      const messaging = getMessaging(app);
+      const token = await getToken(messaging, {
+        vapidKey: 'BNKlwlx_HukcPkwtPay8iI0nIh5yV-ZwOoCzM9SlIT5L1lAH_83Tr1ejMfvaYrbMvVxR_9Ta-Jr4qmxhsUlNh14',
+        serviceWorkerRegistration: registration
+      });
+
+      if (!token) {
+        showToast('푸시 알림 기기를 등록하지 못했습니다.');
+        return;
+      }
+
+      const functions = getFunctions(app, 'us-central1');
+      const registerToken = httpsCallable(functions, 'registerPushToken');
+      await registerToken({ token });
+      showToast('이 기기의 푸시 알림 등록이 완료되었습니다.');
+    } catch (error) {
+      console.error('푸시 알림 등록 실패:', error);
+      showToast(`알림 등록 실패: ${error?.message || '설정을 확인해 주세요.'}`);
+    }
   };
 
   // 웹앱 알림 발송(수동/자동 공용)
@@ -4188,6 +4230,17 @@ export default function App() {
 
               {notifModalTab === 'manual' && (
                 <form onSubmit={handleSendManualNotification} className="space-y-3">
+                  <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                    <p className="text-sm font-bold text-slate-800 mb-2">기기 푸시 알림</p>
+                    <p className="text-xs text-slate-600 mb-3">이 기기에서 팀 푸시 알림을 받으려면 로그인한 뒤 한 번 등록해 주세요.</p>
+                    <button
+                      type="button"
+                      onClick={enablePushNotifications}
+                      className="px-3.5 py-2 rounded-lg bg-blue-700 text-white text-sm font-extrabold cursor-pointer"
+                    >
+                      이 기기에서 푸시 알림 허용
+                    </button>
+                  </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">알림 제목 *</label>
                     <input
