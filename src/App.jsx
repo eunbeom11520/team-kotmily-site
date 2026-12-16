@@ -729,6 +729,9 @@ export default function App() {
     }
   });
   const [roleTitleDraft, setRoleTitleDraft] = useState(DEFAULT_ROLE_TITLES);
+  const [knownAccounts, setKnownAccounts] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('team_velo_known_accounts_v1') || '{}'); } catch { return {}; }
+  });
 
   // 최신 권한/명단 목록을 Auth 콜백에서도 안전하게 참조하기 위한 ref 동기화
   const adminEmailsRef = useRef(adminEmails);
@@ -891,7 +894,8 @@ export default function App() {
       : 'member';
   const isPhotoUploader = isAdmin || (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
   const isApprovedMember =
-    currentUser?.role === 'member' || currentUser?.role === 'admin' ||
+    currentUser?.role === 'admin' ||
+    (currentUser?.role === 'member' && currentRoleKey !== 'general') ||
     (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
   const canInlineEdit = isAdmin && inlineEditEnabled;
   const primaryColor = teamData.primaryColor || '#2563eb';
@@ -1128,6 +1132,9 @@ export default function App() {
             if (data.memberTitleMap && typeof data.memberTitleMap === 'object') {
               setMemberTitleMap((prev) => ({ ...prev, ...data.memberTitleMap }));
             }
+            if (data.knownAccounts && typeof data.knownAccounts === 'object') {
+              setKnownAccounts((prev) => ({ ...prev, ...data.knownAccounts }));
+            }
             if (Array.isArray(data.accessRequests)) {
               setAccessRequests(data.accessRequests);
             }
@@ -1219,6 +1226,7 @@ export default function App() {
         localStorage.setItem(STORAGE_FULL_DATA_KEY, JSON.stringify(teamData));
         localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(roleTitles));
         localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(memberTitleMap));
+        localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(knownAccounts));
         localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(notificationHistory));
         localStorage.setItem(STORAGE_AUTO_NOTIF_KEY, JSON.stringify(autoNotifRules));
         setSaveProgress(40);
@@ -1301,6 +1309,7 @@ export default function App() {
             memberNicknames,
             roleTitles,
             memberTitleMap,
+            knownAccounts,
             accessRequests,
             memberPosts,
             notificationHistory,
@@ -1588,6 +1597,12 @@ export default function App() {
         return;
       }
 
+      setKnownAccounts((prev) => {
+        const next = { ...prev, [signedEmail]: { ...(prev[signedEmail] || {}), email: signedEmail, nickname: googleName || prev[signedEmail]?.nickname || signedEmail.split('@')[0], lastLoginAt: new Date().toISOString() } };
+        try { localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(next)); } catch {}
+        return next;
+      });
+
       if (googleName) {
         setMemberNicknames((prev) => ({
           ...prev,
@@ -1603,7 +1618,7 @@ export default function App() {
           provider: 'google'
         });
         setShowLoginModal(false);
-      } else if (approvedMembers.includes(signedEmail)) {
+      } else if (approvedMembers.includes(signedEmail) && memberTitleMap[signedEmail] !== 'general') {
         setCurrentUser({
           email: signedEmail,
           nickname: googleName,
@@ -1856,21 +1871,25 @@ export default function App() {
     showToast('앱 시작 팝업 설정이 저장되었습니다.');
   };
 
-  const handleChangeMemberRoleTitle = (email, nextKey) => {
+  const handleChangeMemberRoleTitle = async (email, nextKey) => {
     if (!isAdmin || !email) return;
     const normalized = email.trim().toLowerCase();
-    markEdited();
-    setMemberTitleMap((prev) => ({ ...prev, [normalized]: nextKey }));
-    if (nextKey === 'leader' || nextKey === 'executive') {
-      setAdminEmails((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
-      setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
-    } else if (normalized !== DEFAULT_ADMIN_EMAIL) {
-      setAdminEmails((prev) => prev.filter((item) => item !== normalized));
-      setApprovedMembers((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    const nextMap = { ...memberTitleMap, [normalized]: nextKey };
+    const nextAccounts = { ...knownAccounts, [normalized]: { ...(knownAccounts[normalized] || {}), email: normalized, titleKey: nextKey } };
+    setMemberTitleMap(nextMap);
+    setKnownAccounts(nextAccounts);
+    try {
+      localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(nextMap));
+      localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
+      if (firebaseAuthState?.db) {
+        const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
+        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), { memberTitleMap: nextMap, knownAccounts: nextAccounts, updatedAt: new Date().toISOString() }, { merge: true });
+      }
+      showToast(`${getDisplayName(normalized)} 호칭이 '${nextKey === 'general' ? '일반' : (roleTitles[nextKey] || nextKey)}'(으)로 저장되었습니다.`);
+    } catch (err) {
+      showToast('기기에 저장했지만 클라우드 저장에 실패했습니다. Firebase 규칙을 확인해 주세요.');
     }
-    showToast(
-      `${getDisplayName(normalized)} 님의 호칭이 '${roleTitles[nextKey]}'(으)로 설정되었습니다.`
-    );
   };
 
   const handleSaveMyNickname = (e) => {
@@ -4734,11 +4753,11 @@ export default function App() {
                 ))}
               </div>
               <div className="space-y-2 max-h-48 overflow-y-auto border-t border-slate-100 pt-2">
-                {approvedMembers.map((email) => (
+                {Array.from(new Set([...approvedMembers, ...adminEmails, ...Object.keys(knownAccounts)])).sort().map((email) => (
                   <div key={email} className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-800 truncate">{getDisplayName(email)}</span>
                     <select
-                      value={memberTitleMap[email] || 'member'}
+                      value={memberTitleMap[email] || (knownAccounts[email]?.titleKey) || (approvedMembers.includes(email) ? 'member' : 'general')}
                       onChange={(e) => handleChangeMemberRoleTitle(email, e.target.value)}
                       className="px-2 py-1 rounded-lg border border-slate-300 font-bold"
                     >
@@ -4746,6 +4765,7 @@ export default function App() {
                       <option value="executive">{roleTitles.executive}</option>
                       <option value="member">{roleTitles.member}</option>
                       <option value="photo">{roleTitles.photo}</option>
+                      <option value="general">일반</option>
                     </select>
                   </div>
                 ))}
