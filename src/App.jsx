@@ -883,13 +883,16 @@ export default function App() {
   };
 
   const isAdmin = currentUser?.role === 'admin';
-  const currentRoleKey = currentUser?.email
-    ? memberTitleMap[currentUser.email.trim().toLowerCase()] ||
-      (adminEmails.includes(currentUser.email.trim().toLowerCase()) ? 'leader' : 'member')
-    : 'member';
-  const isPhotoUploader = isAdmin || currentRoleKey === 'photo';
+  const currentRoleKey = currentUser?.role === 'guest'
+    ? 'general'
+    : currentUser?.email
+      ? memberTitleMap[currentUser.email.trim().toLowerCase()] ||
+        (adminEmails.includes(currentUser.email.trim().toLowerCase()) ? 'leader' : 'member')
+      : 'member';
+  const isPhotoUploader = isAdmin || (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
   const isApprovedMember =
-    currentUser?.role === 'member' || currentUser?.role === 'admin' || currentRoleKey === 'photo';
+    currentUser?.role === 'member' || currentUser?.role === 'admin' ||
+    (currentUser?.role !== 'guest' && currentRoleKey === 'photo');
   const canInlineEdit = isAdmin && inlineEditEnabled;
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
@@ -1014,6 +1017,7 @@ export default function App() {
     if (assignedKey === 'executive') return roleTitles.executive || DEFAULT_ROLE_TITLES.executive;
     if (assignedKey === 'photo') return roleTitles.photo || DEFAULT_ROLE_TITLES.photo;
     if (assignedKey === 'member') return roleTitles.member || DEFAULT_ROLE_TITLES.member;
+    if (fallbackRole === 'guest') return '일반';
     if (fallbackRole === 'admin' || adminEmails.includes(normalized)) {
       return roleTitles.leader || DEFAULT_ROLE_TITLES.leader;
     }
@@ -1614,9 +1618,9 @@ export default function App() {
           role: 'guest',
           provider: 'google'
         });
-        setLoginError(
-          '아직 승인되지 않은 구글 계정입니다. 로그인된 상태로 관리자에게 승인을 요청할 수 있습니다.'
-        );
+        setShowLoginModal(false);
+        setLoginError('');
+        showToast('일반 계정으로 로그인되었습니다. 팀원페이지에는 접근할 수 없습니다.');
       }
     } catch (err) {
       if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
@@ -2617,7 +2621,7 @@ export default function App() {
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>
                       {currentUser.role === 'guest'
-                        ? '미승인 계정'
+                        ? '일반'
                         : getRoleTitleForEmail(currentUser.email, currentUser.role)}{' '}
                       · {currentUserDisplayName}
                     </span>
