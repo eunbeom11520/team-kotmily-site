@@ -46,6 +46,18 @@ import {
 } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 
+import {
+  getFunctions,
+  httpsCallable
+} from 'firebase/functions';
+
+import {
+  getMessaging,
+  getToken,
+  isSupported
+} from 'firebase/messaging';
+
+
 const DEFAULT_ADMIN_EMAIL = 'eunbeom11520@gmail.com';
 const MEMBER_DEMO_EMAIL = 'member@team.com';
 const STORAGE_SAVE_KEY_NAME = 'team_velo_save_key_v1';
