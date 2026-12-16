@@ -62,7 +62,7 @@ const DEFAULT_ROLE_TITLES = {
   photo: '포토'
 };
 const PHOTOS_PER_PAGE = 20;
-const APP_VERSION = 'v1.5.4';
+const APP_VERSION = 'v1.5.5';
 const DEFAULT_TEAM_LEADER = '이현호';
 const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/team._.kotmilyy/';
 const DEFAULT_AUTO_NOTIF_RULES = {
@@ -1841,10 +1841,9 @@ export default function App() {
     showToast('새 스폰서가 추가되었습니다.');
   };
 
-  const handleSaveRoleTitles = (e) => {
+  const handleSaveRoleTitles = async (e) => {
     if (e) e.preventDefault();
     if (!isAdmin) return;
-    markEdited();
     const nextTitles = {
       leader: (roleTitleDraft.leader || '').trim() || DEFAULT_ROLE_TITLES.leader,
       executive: (roleTitleDraft.executive || '').trim() || DEFAULT_ROLE_TITLES.executive,
@@ -1852,8 +1851,24 @@ export default function App() {
       photo: (roleTitleDraft.photo || '').trim() || DEFAULT_ROLE_TITLES.photo
     };
     setRoleTitles(nextTitles);
-    setShowRoleModal(false);
-    showToast('호칭 설정이 저장되었습니다.');
+    try {
+      localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(nextTitles));
+      if (firebaseAuthState?.db && isFirestoreReady) {
+        const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
+        const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
+        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
+          roleTitles: nextTitles,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        setShowRoleModal(false);
+        showToast('호칭 이름이 클라우드에 즉시 저장되었습니다.');
+      } else {
+        setShowRoleModal(false);
+        showToast('호칭 이름은 이 기기에 저장되었습니다. 클라우드 연결을 확인해 주세요.');
+      }
+    } catch (err) {
+      showToast('기기에는 반영했지만 클라우드 저장에 실패했습니다. Firebase 규칙을 확인해 주세요.');
+    }
   };
 
   const handleSaveStartupPopup = (e) => {
@@ -1875,20 +1890,35 @@ export default function App() {
     if (!isAdmin || !email) return;
     const normalized = email.trim().toLowerCase();
     const nextMap = { ...memberTitleMap, [normalized]: nextKey };
-    const nextAccounts = { ...knownAccounts, [normalized]: { ...(knownAccounts[normalized] || {}), email: normalized, titleKey: nextKey } };
+    const nextAccounts = {
+      ...knownAccounts,
+      [normalized]: {
+        ...(knownAccounts[normalized] || {}),
+        email: normalized,
+        titleKey: nextKey,
+        updatedAt: new Date().toISOString()
+      }
+    };
+    // 화면과 로컬 저장소에 먼저 즉시 반영하고, 이어서 Firestore에 저장합니다.
     setMemberTitleMap(nextMap);
     setKnownAccounts(nextAccounts);
     try {
       localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(nextMap));
       localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
-      if (firebaseAuthState?.db) {
+      if (firebaseAuthState?.db && isFirestoreReady) {
         const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
         const targetDocId = safeKey ? `state_${safeKey}` : 'state_PUBLIC_MAIN';
-        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), { memberTitleMap: nextMap, knownAccounts: nextAccounts, updatedAt: new Date().toISOString() }, { merge: true });
+        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
+          memberTitleMap: nextMap,
+          knownAccounts: nextAccounts,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        showToast(`${getDisplayName(normalized)} 호칭이 '${nextKey === 'general' ? '일반' : (roleTitles[nextKey] || nextKey)}'(으)로 클라우드에 저장되었습니다.`);
+      } else {
+        showToast('호칭은 이 기기에 반영되었지만 클라우드 연결이 준비되지 않았습니다.');
       }
-      showToast(`${getDisplayName(normalized)} 호칭이 '${nextKey === 'general' ? '일반' : (roleTitles[nextKey] || nextKey)}'(으)로 저장되었습니다.`);
     } catch (err) {
-      showToast('기기에 저장했지만 클라우드 저장에 실패했습니다. Firebase 규칙을 확인해 주세요.');
+      showToast('호칭은 화면과 기기에 반영했지만 클라우드 저장에 실패했습니다. Firebase 규칙을 확인해 주세요.');
     }
   };
 
