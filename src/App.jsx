@@ -895,7 +895,7 @@ export default function App() {
   const currentRoleKey = currentUser?.role === 'admin' || adminEmails.includes(normalizedCurrentEmail)
     ? 'leader'
     : hasExplicitRoleAssignment
-      ? (memberTitleMap[normalizedCurrentEmail] || knownAccounts[normalizedCurrentEmail]?.titleKey || 'general')
+      ? (memberTitleMap[normalizedCurrentEmail] ?? knownAccounts[normalizedCurrentEmail]?.titleKey ?? 'general')
       : currentUser?.role === 'guest'
         ? 'general'
         : currentUser?.email
@@ -1076,7 +1076,9 @@ export default function App() {
 
   const getRoleTitleForEmail = (email, fallbackRole = '') => {
     const normalized = (email || '').trim().toLowerCase();
-    const assignedKey = memberTitleMap[normalized];
+    // 관리자 지정 호칭을 우선 사용하고, 두 저장 위치가 잠시 다를 때는 knownAccounts도 확인합니다.
+    const assignedKey = memberTitleMap[normalized] ?? knownAccounts[normalized]?.titleKey;
+    if (assignedKey === 'general') return '일반';
     if (assignedKey === 'leader') return roleTitles.leader || DEFAULT_ROLE_TITLES.leader;
     if (assignedKey === 'executive') return roleTitles.executive || DEFAULT_ROLE_TITLES.executive;
     if (assignedKey === 'photo') return roleTitles.photo || DEFAULT_ROLE_TITLES.photo;
