@@ -25,7 +25,6 @@ import {
   Eye,
   Upload,
   Image as ImageIcon,
-  RotateCcw,
   Link2,
   ArrowUp,
   ArrowDown,
@@ -707,9 +706,17 @@ export default function App() {
     DEFAULT_ADMIN_EMAIL,
     MEMBER_DEMO_EMAIL
   ]);
-  const [memberNicknames, setMemberNicknames] = useState({
-    [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
-    [MEMBER_DEMO_EMAIL]: '라이더 멤버'
+  const [memberNicknames, setMemberNicknames] = useState(() => {
+    const defaults = {
+      [DEFAULT_ADMIN_EMAIL]: DEFAULT_TEAM_LEADER,
+      [MEMBER_DEMO_EMAIL]: '라이더 멤버'
+    };
+    try {
+      const saved = localStorage.getItem('team_velo_member_nicknames_v1');
+      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
+    } catch {
+      return defaults;
+    }
   });
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [roleTitles, setRoleTitles] = useState(() => {
@@ -1501,17 +1508,6 @@ export default function App() {
     });
   };
 
-  const handleResetAllData = () => {
-    markEdited();
-    setTeamData(INITIAL_TEAM_DATA);
-    try {
-      localStorage.removeItem(STORAGE_FULL_DATA_KEY);
-    } catch {
-      // 삭제 실패 무시
-    }
-    showToast('초기 기본 데이터로 복원되었습니다.');
-  };
-
   const handleJoinSubmit = (e) => {
     e.preventDefault();
     if (!joinForm.name.trim() || !joinForm.email.trim()) return;
@@ -1979,16 +1975,54 @@ export default function App() {
     }
   };
 
-  const handleSaveMyNickname = (e) => {
+  const handleSaveMyNickname = async (e) => {
     if (e) e.preventDefault();
     if (!currentUser?.email) return;
     const trimmed = nicknameDraft.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      showToast('닉네임을 입력해 주세요.');
+      return;
+    }
+
     const normalized = currentUser.email.trim().toLowerCase();
+    const nextNicknames = { ...memberNicknames, [normalized]: trimmed };
+    const nextAccounts = {
+      ...knownAccounts,
+      [normalized]: {
+        ...(knownAccounts[normalized] || {}),
+        email: normalized,
+        nickname: trimmed,
+        updatedAt: new Date().toISOString()
+      }
+    };
+
+    // 먼저 화면에 반영하고, 로컬 복사본과 Firestore에도 즉시 저장합니다.
     markEdited();
-    setMemberNicknames((prev) => ({ ...prev, [normalized]: trimmed }));
+    setMemberNicknames(nextNicknames);
+    setKnownAccounts(nextAccounts);
+    setCurrentUser((prev) => (prev ? { ...prev, nickname: trimmed } : prev));
+    try {
+      localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
+      localStorage.setItem('team_velo_member_nicknames_v1', JSON.stringify(nextNicknames));
+    } catch {
+      // 로컬 저장 실패 여부와 관계없이 클라우드 저장은 계속 시도합니다.
+    }
     setShowNicknameModal(false);
-    showToast(`닉네임이 '${trimmed}'(으)로 변경되었습니다.`);
+
+    if (firebaseAuthState?.db && isFirestoreReady) {
+      try {
+        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN'), {
+          memberNicknames: nextNicknames,
+          knownAccounts: nextAccounts,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        showToast(`닉네임이 '${trimmed}'(으)로 변경되어 클라우드에 저장되었습니다.`);
+      } catch (err) {
+        showToast('닉네임은 화면에 반영되었지만 클라우드 저장에 실패했습니다. Firebase 규칙 또는 연결을 확인해 주세요.');
+      }
+    } else {
+      showToast('닉네임은 이 기기에 반영되었습니다. 클라우드 연결이 준비되면 다시 저장해 주세요.');
+    }
   };
 
   const handleAddPost = (e) => {
@@ -2726,9 +2760,7 @@ export default function App() {
                   <span className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>
-                      {currentUser.role === 'guest'
-                        ? '일반'
-                        : getRoleTitleForEmail(currentUser.email, currentUser.role)}{' '}
+                      {getRoleTitleForEmail(currentUser.email, currentUser.role)}{' '}
                       · {currentUserDisplayName}
                     </span>
                   </span>
@@ -3712,14 +3744,6 @@ export default function App() {
                   >
                     <Save className="w-3 h-3" />
                     <span>저장</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetAllData}
-                    className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>초기화</span>
                   </button>
                 </div>
               </div>
