@@ -2113,14 +2113,75 @@ const enablePushNotifications = async () => {
     showToast('게시글이 삭제되었습니다.');
   };
 
-  const handleSendManualNotification = (e) => {
-    e.preventDefault();
-    if (!isAdmin) return;
-    if (!manualNotifForm.title.trim() && !manualNotifForm.body.trim()) return;
+ const handleSendManualNotification = async (e) => {
+  e.preventDefault();
 
+  if (!isAdmin) return;
+
+  const title = manualNotifForm.title.trim() || '팀 공지 알림';
+  const body = manualNotifForm.body.trim() || '관리자가 발송한 팀 알림입니다.';
+
+  try {
+    const app = getApps()[0];
+    if (!app) {
+      showToast('Firebase 초기화 상태를 확인해 주세요.');
+      return;
+    }
+
+    const user = getAuth(app).currentUser;
+    if (!user) {
+      showToast('먼저 Google 계정으로 로그인해 주세요.');
+      return;
+    }
+
+    // 기존 계정 정보에서 팀원 이상 이메일 목록 구성
+    const allEmails = new Set([
+      ...Object.keys(memberTitleMap || {}),
+      ...Object.keys(knownAccounts || {}),
+      ...(Array.isArray(approvedMembers) ? approvedMembers : []),
+      ...(Array.isArray(adminEmails) ? adminEmails : [])
+    ]);
+
+    const targetEmails = [...allEmails]
+      .map(email => email.trim().toLowerCase())
+      .filter(email => {
+        const key =
+          memberTitleMap[email] ??
+          knownAccounts[email]?.titleKey ??
+          (approvedMembers.includes(email) ? 'member' : 'general');
+
+        return key !== 'general';
+      });
+
+    // Cloudflare를 통해 실제 푸시 알림 발송
+    const idToken = await user.getIdToken();
+
+    const response = await fetch(
+      'https://team-kotmily-push.eunbeom11520.workers.dev/send',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          title,
+          body,
+          targetEmails
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || '푸시 알림 발송에 실패했습니다.');
+    }
+
+    // 기존 사이트 내부 알림 기능 유지
     dispatchWebAppNotification({
-      title: manualNotifForm.title.trim() || '팀 공지 알림',
-      body: manualNotifForm.body.trim() || '관리자가 발송한 팀 알림입니다.',
+      title,
+      body,
       mode: 'manual',
       targetAudience: manualNotifForm.targetAudience,
       targetTab: manualNotifForm.targetTab,
@@ -2128,12 +2189,20 @@ const enablePushNotifications = async () => {
       silentToast: false
     });
 
-    setManualNotifForm((prev) => ({
+    setManualNotifForm(prev => ({
       ...prev,
       title: '',
       body: ''
     }));
-  };
+
+    showToast(
+      `푸시 발송 완료: 성공 ${result.sent}개, 실패 ${result.failed}개`
+    );
+  } catch (error) {
+    console.error('푸시 알림 발송 실패:', error);
+    showToast(`푸시 발송 실패: ${error?.message || '설정을 확인해 주세요.'}`);
+  }
+};
 
   const handleSaveAutoNotifRules = (e) => {
     if (e) e.preventDefault();
