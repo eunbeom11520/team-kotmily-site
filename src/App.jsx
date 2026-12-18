@@ -929,56 +929,84 @@ export default function App() {
   };
 
   // 브라우저 푸시 알림 등록: 기존 웹앱 알림 기능은 그대로 유지
-  const enablePushNotifications = async () => {
-    try {
-      if (!firebaseAuthState.enabled || !firebaseAuthState.auth?.currentUser) {
-        showToast('먼저 Google 계정으로 로그인해 주세요.');
-        return;
-      }
-
-      if (!('serviceWorker' in navigator) || !('Notification' in window)) {
-        showToast('이 브라우저는 푸시 알림을 지원하지 않습니다.');
-        return;
-      }
-
-      if (!(await isSupported())) {
-        showToast('이 브라우저에서는 푸시 알림을 사용할 수 없습니다.');
-        return;
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        showToast('브라우저 설정에서 알림을 허용해 주세요.');
-        return;
-      }
-
-      const registration = await navigator.serviceWorker.register('./firebase-messaging-sw.js');
-      const app = getApps()[0];
-      if (!app) {
-        showToast('Firebase 초기화가 완료되지 않았습니다. 페이지를 새로고침해 주세요.');
-        return;
-      }
-
-      const messaging = getMessaging(app);
-      const token = await getToken(messaging, {
-        vapidKey: 'BNKlwlx_HukcPkwtPay8iI0nIh5yV-ZwOoCzM9SlIT5L1lAH_83Tr1ejMfvaYrbMvVxR_9Ta-Jr4qmxhsUlNh14',
-        serviceWorkerRegistration: registration
-      });
-
-      if (!token) {
-        showToast('푸시 알림 기기를 등록하지 못했습니다.');
-        return;
-      }
-
-      const functions = getFunctions(app, 'us-central1');
-      const registerToken = httpsCallable(functions, 'registerPushToken');
-      await registerToken({ token });
-      showToast('이 기기의 푸시 알림 등록이 완료되었습니다.');
-    } catch (error) {
-      console.error('푸시 알림 등록 실패:', error);
-      showToast(`알림 등록 실패: ${error?.message || '설정을 확인해 주세요.'}`);
+ 
+const enablePushNotifications = async () => {
+  try {
+    if (!firebaseAuthState.enabled || !firebaseAuthState.auth?.currentUser) {
+      showToast('먼저 Google 계정으로 로그인해 주세요.');
+      return;
     }
-  };
+
+    if (!('serviceWorker' in navigator) || !('Notification' in window)) {
+      showToast('이 브라우저는 푸시 알림을 지원하지 않습니다.');
+      return;
+    }
+
+    if (!(await isSupported())) {
+      showToast('이 브라우저에서는 푸시 알림을 사용할 수 없습니다.');
+      return;
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      showToast('브라우저 설정에서 알림을 허용해 주세요.');
+      return;
+    }
+
+    const registration = await navigator.serviceWorker.register(
+      './firebase-messaging-sw.js'
+    );
+
+    const app = getApps()[0];
+    if (!app) {
+      showToast('Firebase 초기화가 완료되지 않았습니다. 페이지를 새로고침해 주세요.');
+      return;
+    }
+
+    const user = getAuth(app).currentUser;
+    if (!user) {
+      showToast('로그인 상태를 확인해 주세요.');
+      return;
+    }
+
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey: 'BNKlwlx_HukcPkwtPay8iI0nIh5yV-ZwOoCzM9SlIT5L1lAH_83Tr1ejMfvaYrbMvVxR_9Ta-Jr4qmxhsUlNh14',
+      serviceWorkerRegistration: registration
+    });
+
+    if (!token) {
+      showToast('푸시 알림 기기를 등록하지 못했습니다.');
+      return;
+    }
+
+    const idToken = await user.getIdToken();
+
+    const response = await fetch(
+      'https://team-kotmily-push.eunbeom11520.workers.dev/register',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ token })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || '기기 등록에 실패했습니다.');
+    }
+
+    showToast('이 기기의 푸시 알림 등록이 완료되었습니다.');
+  } catch (error) {
+    console.error('푸시 알림 등록 실패:', error);
+    showToast(`알림 등록 실패: ${error?.message || '설정을 확인해 주세요.'}`);
+  }
+};
+
 
   // 웹앱 알림 발송(수동/자동 공용)
   const dispatchWebAppNotification = ({
