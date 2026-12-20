@@ -43,7 +43,7 @@ import {
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
-import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
@@ -73,6 +73,142 @@ const DEFAULT_AUTO_NOTIF_RULES = {
   onAccessApproved: true,
   targetAudience: 'all' // 'all' | 'members' | 'admins'
 };
+
+const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
+const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
+
+const makeFirestoreImageId = (path) =>
+  `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
+
+const splitImageDataForFirestore = (value, path = 'teamData', imageDocs = {}) => {
+  if (typeof value === 'string' && value.startsWith('data:image/')) {
+    const id = makeFirestoreImageId(path);
+    imageDocs[id] = value;
+    return `${FIRESTORE_IMAGE_MARKER}${id}`;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item, index) => {
+      const stablePart = item && typeof item === 'object' && item.id
+        ? String(item.id)
+        : String(index);
+      return splitImageDataForFirestore(item, `${path}_${stablePart}`, imageDocs);
+    });
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        splitImageDataForFirestore(item, `${path}_${key}`, imageDocs)
+      ])
+    );
+  }
+
+  return value;
+};
+
+const hydrateFirestoreImages = async (value, db) => {
+  if (typeof value === 'string' && value.startsWith(FIRESTORE_IMAGE_MARKER)) {
+    const imageId = value.slice(FIRESTORE_IMAGE_MARKER.length);
+    const imageSnap = await getDoc(
+      doc(db, FIRESTORE_IMAGE_COLLECTION, imageId)
+    );
+
+    if (imageSnap.exists() && typeof imageSnap.data()?.data === 'string') {
+      return imageSnap.data().data;
+    }
+
+    return '';
+  }
+
+  if (Array.isArray(value)) {
+    return Promise.all(
+      value.map((item) => hydrateFirestoreImages(item, db))
+    );
+  }
+
+  if (value && typeof value === 'object') {
+    const entries = await Promise.all(
+      Object.entries(value).map(async ([key, item]) => [
+        key,
+        await hydrateFirestoreImages(item, db)
+      ])
+    );
+    return Object.fromEntries(entries);
+  }
+
+  return value;
+};
+
+
+const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
+const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
+
+const makeFirestoreImageId = (path) =>
+  `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
+
+const splitImageDataForFirestore = (value, path = 'teamData', imageDocs = {}) => {
+  if (typeof value === 'string' && value.startsWith('data:image/')) {
+    const id = makeFirestoreImageId(path);
+    imageDocs[id] = value;
+    return `${FIRESTORE_IMAGE_MARKER}${id}`;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item, index) => {
+      const stablePart = item && typeof item === 'object' && item.id
+        ? String(item.id)
+        : String(index);
+      return splitImageDataForFirestore(item, `${path}_${stablePart}`, imageDocs);
+    });
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        splitImageDataForFirestore(item, `${path}_${key}`, imageDocs)
+      ])
+    );
+  }
+
+  return value;
+};
+
+const hydrateFirestoreImages = async (value, db) => {
+  if (typeof value === 'string' && value.startsWith(FIRESTORE_IMAGE_MARKER)) {
+    const imageId = value.slice(FIRESTORE_IMAGE_MARKER.length);
+    const imageSnap = await getDoc(
+      doc(db, FIRESTORE_IMAGE_COLLECTION, imageId)
+    );
+
+    if (imageSnap.exists() && typeof imageSnap.data()?.data === 'string') {
+      return imageSnap.data().data;
+    }
+
+    return '';
+  }
+
+  if (Array.isArray(value)) {
+    return Promise.all(
+      value.map((item) => hydrateFirestoreImages(item, db))
+    );
+  }
+
+  if (value && typeof value === 'object') {
+    const entries = await Promise.all(
+      Object.entries(value).map(async ([key, item]) => [
+        key,
+        await hydrateFirestoreImages(item, db)
+      ])
+    );
+    return Object.fromEntries(entries);
+  }
+
+  return value;
+};
+
 
 // 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
 function KotmilyBrandMark({ className = 'w-10 h-10 rounded-xl' }) {
@@ -1227,12 +1363,22 @@ const enablePushNotifications = async () => {
 
       const unsubDoc = onSnapshot(
         docRef,
-        (snap) => {
+        async (snap) => {
           if (snap.exists() && !isDirtyRef.current) {
             const data = snap.data();
-            if (data.teamData) {
-              setTeamData((prev) => ({ ...prev, ...data.teamData }));
-            }
+           
+if (data.teamData) {
+  const hydratedTeamData = await hydrateFirestoreImages(
+    data.teamData,
+    db
+  );
+
+  setTeamData((prev) => ({
+    ...prev,
+    ...hydratedTeamData
+  }));
+}
+
             if (Array.isArray(data.adminEmails) && data.adminEmails.length > 0) {
               setAdminEmails(Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.adminEmails])));
             }
@@ -1416,15 +1562,32 @@ const enablePushNotifications = async () => {
         // 공용 사이트 데이터는 모든 계정이 같은 문서를 사용합니다.
         // safeKey는 기존 저장 코드에서 정의되지 않아 클라우드 쓰기 전에 예외가 발생하던 문제를 수정합니다.
         const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
-        const targetDocId = 'state_PUBLIC_MAIN';
+        hydrateFirestoreImages
         const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
+        const imageDocs = {};
+const safeTeamData = splitImageDataForFirestore(
+  teamData,
+  'teamData',
+  imageDocs
+);
+
+for (const [imageId, imageData] of Object.entries(imageDocs)) {
+  await setDoc(
+    doc(firebaseAuthState.db, 'team_velo_public', imageId),
+    {
+      data: imageData,
+      updatedAt: new Date().toISOString()
+    },
+    { merge: true }
+  );
+}
         await setDoc(
           docRef,
           {
             recoveryKey: safeKey || 'PUBLIC_MAIN',
             updatedAt: new Date().toISOString(),
-            teamData,
-            adminEmails,
+teamData: safeTeamData,
+adminEmails,
             approvedMembers,
             memberNicknames,
             roleTitles,
@@ -1963,7 +2126,7 @@ const enablePushNotifications = async () => {
     try {
       localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(nextTitles));
       if (firebaseAuthState?.db && isFirestoreReady) {
-        const targetDocId = 'state_PUBLIC_MAIN';
+        hydrateFirestoreImages
         await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
           roleTitles: nextTitles,
           updatedAt: new Date().toISOString()
@@ -2014,7 +2177,7 @@ const enablePushNotifications = async () => {
       localStorage.setItem(STORAGE_MEMBER_TITLE_MAP_KEY, JSON.stringify(nextMap));
       localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
       if (firebaseAuthState?.db && isFirestoreReady) {
-        const targetDocId = 'state_PUBLIC_MAIN';
+        hydrateFirestoreImages
         await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
           memberTitleMap: nextMap,
           knownAccounts: nextAccounts,
