@@ -43,7 +43,7 @@ import {
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
@@ -301,64 +301,6 @@ const readImageFileAsDataUrl = (file, maxDimension = 900) =>
     reader.onerror = () => reject(new Error('파일을 읽을 수 없습니다.'));
     reader.readAsDataURL(file);
   });
-
-// Firestore 문서 1MiB 제한 대응: data:image/... 이미지는 기존 team_velo_public 컬렉션의 별도 문서에 저장하고
-// 메인 문서에는 참조 문자열만 남깁니다. 기존 URL 이미지는 그대로 유지합니다.
-const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
-const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
-
-const makeFirestoreImageId = (path) =>
-  `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
-
-const splitImageDataForFirestore = (value, path = 'teamData', imageDocs = {}) => {
-  if (typeof value === 'string' && value.startsWith('data:image/')) {
-    const id = makeFirestoreImageId(path);
-    imageDocs[id] = value;
-    return `${FIRESTORE_IMAGE_MARKER}${id}`;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item, index) => {
-      const stablePart = item && typeof item === 'object' && item.id
-        ? String(item.id)
-        : String(index);
-      return splitImageDataForFirestore(item, `${path}_${stablePart}`, imageDocs);
-    });
-  }
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        splitImageDataForFirestore(item, `${path}_${key}`, imageDocs)
-      ])
-    );
-  }
-  return value;
-};
-
-const hydrateFirestoreImages = async (value, db) => {
-  if (typeof value === 'string' && value.startsWith(FIRESTORE_IMAGE_MARKER)) {
-    const imageId = value.slice(FIRESTORE_IMAGE_MARKER.length);
-    const imageSnap = await getDoc(doc(db, FIRESTORE_IMAGE_COLLECTION, imageId));
-    if (imageSnap.exists() && typeof imageSnap.data()?.data === 'string') {
-      return imageSnap.data().data;
-    }
-    // 이미지 문서를 읽을 수 없는 경우 화면에 잘못된 문자열이 노출되지 않도록 비웁니다.
-    return '';
-  }
-  if (Array.isArray(value)) {
-    return Promise.all(value.map((item) => hydrateFirestoreImages(item, db)));
-  }
-  if (value && typeof value === 'object') {
-    const entries = await Promise.all(
-      Object.entries(value).map(async ([key, item]) => [
-        key,
-        await hydrateFirestoreImages(item, db)
-      ])
-    );
-    return Object.fromEntries(entries);
-  }
-  return value;
-};
 
 function EditableText({
   value,
@@ -818,6 +760,8 @@ export default function App() {
   const [showPwaGuide, setShowPwaGuide] = useState(false);
   const [pushBanner, setPushBanner] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [showPushPermissionPrompt, setShowPushPermissionPrompt] = useState(false);
+  const pushPromptShownForEmailRef = useRef('');
 
   // 웹앱 알림 발송 창 & 히스토리/자동 규칙 상태
   const [showNotifModal, setShowNotifModal] = useState(false);
@@ -952,6 +896,29 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToastMsg(''), 2800);
   };
 
+  // 로그인한 모든 등급에서 알림 권한을 확인하고, 허용되지 않았다면 앱 안내 팝업을 한 번 표시합니다.
+  // 브라우저의 기본 권한 팝업은 버튼 클릭 같은 사용자 동작 후에만 요청할 수 있습니다.
+  useEffect(() => {
+    const email = (currentUser?.email || '').trim().toLowerCase();
+    if (!email) {
+      pushPromptShownForEmailRef.current = '';
+      setShowPushPermissionPrompt(false);
+      return;
+    }
+
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission === 'granted') {
+      setShowPushPermissionPrompt(false);
+      pushPromptShownForEmailRef.current = email;
+      return;
+    }
+    if (pushPromptShownForEmailRef.current === email) return;
+
+    pushPromptShownForEmailRef.current = email;
+    const timer = window.setTimeout(() => setShowPushPermissionPrompt(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [currentUser?.email]);
+
   const isAdmin = currentUser?.role === 'admin';
   const normalizedCurrentEmail = (currentUser?.email || '').trim().toLowerCase();
   const hasExplicitRoleAssignment = Boolean(normalizedCurrentEmail &&
@@ -1058,6 +1025,7 @@ const enablePushNotifications = async () => {
       throw new Error(result.error || '기기 등록에 실패했습니다.');
     }
 
+    setShowPushPermissionPrompt(false);
     showToast('이 기기의 푸시 알림 등록이 완료되었습니다.');
   } catch (error) {
     console.error('푸시 알림 등록 실패:', error);
@@ -1259,19 +1227,11 @@ const enablePushNotifications = async () => {
 
       const unsubDoc = onSnapshot(
         docRef,
-        async (snap) => {
+        (snap) => {
           if (snap.exists() && !isDirtyRef.current) {
             const data = snap.data();
             if (data.teamData) {
-              try {
-                const hydratedTeamData = await hydrateFirestoreImages(data.teamData, db);
-                if (!isDirtyRef.current) {
-                  setTeamData((prev) => ({ ...prev, ...hydratedTeamData }));
-                }
-              } catch (imageLoadError) {
-                console.error('별도 이미지 불러오기 실패:', imageLoadError);
-                setTeamData((prev) => ({ ...prev, ...data.teamData }));
-              }
+              setTeamData((prev) => ({ ...prev, ...data.teamData }));
             }
             if (Array.isArray(data.adminEmails) && data.adminEmails.length > 0) {
               setAdminEmails(Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.adminEmails])));
@@ -1458,21 +1418,12 @@ const enablePushNotifications = async () => {
         const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
         const targetDocId = 'state_PUBLIC_MAIN';
         const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
-        // 이미지 본문은 각각 별도 Firestore 문서에 기록하고, 메인 문서에는 참조만 저장합니다.
-        const imageDocs = {};
-        const compactTeamData = splitImageDataForFirestore(teamData, 'teamData', imageDocs);
-        for (const [imageId, imageData] of Object.entries(imageDocs)) {
-          await setDoc(doc(firebaseAuthState.db, FIRESTORE_IMAGE_COLLECTION, imageId), {
-            data: imageData,
-            updatedAt: new Date().toISOString()
-          }, { merge: true });
-        }
         await setDoc(
           docRef,
           {
             recoveryKey: safeKey || 'PUBLIC_MAIN',
             updatedAt: new Date().toISOString(),
-            teamData: compactTeamData,
+            teamData,
             adminEmails,
             approvedMembers,
             memberNicknames,
@@ -2845,6 +2796,17 @@ const enablePushNotifications = async () => {
             </nav>
 
             <div className="flex items-center gap-2 shrink-0">
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={() => setShowPushPermissionPrompt(true)}
+                  title="이 기기에서 팀 푸시 알림 설정"
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">알림 허용</span>
+                </button>
+              )}
               {isAdmin && (
                 <>
                   <button
@@ -4356,6 +4318,60 @@ const enablePushNotifications = async () => {
             </EditableLink>
           </div>
         </footer>
+
+        {/* 모든 로그인 등급에 표시되는 기기 푸시 알림 권한 안내 */}
+        {currentUser && showPushPermissionPrompt && (
+          <div
+            onClick={() => setShowPushPermissionPrompt(false)}
+            className="fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center">
+                  <Bell className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">팀 푸시 알림 허용</h3>
+                  <p className="text-xs text-slate-500">로그인 등급과 관계없이 설정할 수 있어요.</p>
+                </div>
+              </div>
+              {typeof Notification !== 'undefined' && Notification.permission === 'denied' ? (
+                <p className="text-sm leading-6 text-slate-600">
+                  이 브라우저에서 알림이 차단되어 있어요. 브라우저의 사이트 설정에서 이 사이트의 알림을 허용으로 바꾼 뒤 다시 시도해 주세요.
+                </p>
+              ) : (
+                <p className="text-sm leading-6 text-slate-600">
+                  팀 공지와 주요 소식을 휴대폰 또는 컴퓨터 알림창으로 받으려면 알림을 허용해 주세요. 아래 버튼을 누르면 브라우저 권한 요청과 기기 등록을 진행합니다.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPushPermissionPrompt(false)}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-sm font-bold cursor-pointer"
+                >
+                  나중에
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+                      showToast('브라우저 사이트 설정에서 알림을 허용으로 변경해 주세요.');
+                      return;
+                    }
+                    enablePushNotifications();
+                  }}
+                  className="flex-1 px-3 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-sm font-extrabold cursor-pointer"
+                >
+                  알림 허용하기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 관리자 자동 및 수동 웹앱 알림 발송 창 */}
         {isAdmin && showNotifModal && (
