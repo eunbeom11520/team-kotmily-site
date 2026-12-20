@@ -2031,8 +2031,8 @@ adminEmails,
       localStorage.setItem(STORAGE_ROLE_TITLES_KEY, JSON.stringify(nextTitles));
       if (firebaseAuthState?.db && isFirestoreReady) {
         hydrateFirestoreImages
-        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
-          roleTitles: nextTitles,
+        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN'), {
+  roleTitles: nextTitles,
           updatedAt: new Date().toISOString()
         }, { merge: true });
         setShowRoleModal(false);
@@ -2082,9 +2082,9 @@ adminEmails,
       localStorage.setItem('team_velo_known_accounts_v1', JSON.stringify(nextAccounts));
       if (firebaseAuthState?.db && isFirestoreReady) {
         hydrateFirestoreImages
-        await setDoc(doc(firebaseAuthState.db, 'team_velo_public', targetDocId), {
-          memberTitleMap: nextMap,
-          knownAccounts: nextAccounts,
+       await setDoc(doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN'), {
+  memberTitleMap: nextMap,
+  knownAccounts: nextAccounts,
           updatedAt: new Date().toISOString()
         }, { merge: true });
         showToast(`${getDisplayName(normalized)} 호칭이 '${nextKey === 'general' ? '일반' : (roleTitles[nextKey] || nextKey)}'(으)로 클라우드에 저장되었습니다.`);
