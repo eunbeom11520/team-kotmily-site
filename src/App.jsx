@@ -302,10 +302,10 @@ const readImageFileAsDataUrl = (file, maxDimension = 900) =>
     reader.readAsDataURL(file);
   });
 
-// Firestore 문서 1MiB 제한 대응: data:image/... 이미지는 별도 문서에 저장하고
+// Firestore 문서 1MiB 제한 대응: data:image/... 이미지는 기존 team_velo_public 컬렉션의 별도 문서에 저장하고
 // 메인 문서에는 참조 문자열만 남깁니다. 기존 URL 이미지는 그대로 유지합니다.
 const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
-const FIRESTORE_IMAGE_COLLECTION = 'team_velo_images';
+const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
 
 const makeFirestoreImageId = (path) =>
   `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
