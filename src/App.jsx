@@ -1659,35 +1659,7 @@ adminEmails,
     });
   };
 
-  const handleJoinSubmit = (e) => {
-    e.preventDefault();
-    if (!joinForm.name.trim() || !joinForm.email.trim()) return;
-    const normalizedEmail = joinForm.email.trim().toLowerCase();
-    const applicantName = joinForm.name.trim();
-    const applicantPhone = joinForm.phone.trim();
-    markEdited();
-    setMemberNicknames((prev) => ({
-      ...prev,
-      [normalizedEmail]: prev[normalizedEmail] || applicantName
-    }));
-    setAccessRequests((prev) => [
-      {
-        id: `req-${Date.now()}`,
-        email: normalizedEmail,
-        nickname: applicantName,
-        phone: applicantPhone,
-        note: `${applicantName}${applicantPhone ? ` (${applicantPhone})` : ''} (${
-          joinForm.experience.trim() || '입단 신청'
-        }) - ${joinForm.bio.trim() || '팀 입단을 신청합니다.'}`,
-        status: 'pending',
-        requestedAt: new Date().toLocaleString('ko-KR')
-      },
-      ...prev
-    ]);
-    setJoinSubmitted(true);
-    setJoinForm({ name: '', phone: '', email: '', experience: '', bio: '' });
-  };
-
+ 
   const handleSendAccessRequest = (e) => {
     e.preventDefault();
     if (!currentUser?.email) return;
