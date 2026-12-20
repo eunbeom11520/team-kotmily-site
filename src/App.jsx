@@ -2784,6 +2784,30 @@ adminEmails,
   return (
     <SafeRenderBoundary>
       <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+                {(isGoogleLoading ||
+          (firebaseAuthState.enabled && !isFirestoreReady)) && (
+          <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white">
+            <div className="mb-6 flex h-24 w-24 items-center justify-center">
+  <img
+    src="/team-logo.png"
+    alt="Team Kotmily 로고"
+    className="h-full w-full object-contain"
+  />
+</div>
+
+            <h2 className="text-xl font-black tracking-widest text-slate-900">
+              TEAM KOTMILY
+            </h2>
+
+            <p className="mt-2 text-sm text-slate-500">
+              팀 코틀밀리를 준비하고 있습니다
+            </p>
+
+            <div className="mt-6 h-2 w-48 overflow-hidden rounded-full bg-slate-200">
+              <div className="h-full w-1/2 animate-pulse rounded-full bg-blue-600" />
+            </div>
+          </div>
+        )}
         {pushBanner && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md">
             <div
