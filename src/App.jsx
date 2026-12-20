@@ -767,6 +767,7 @@ export default function App() {
   const isDirtyRef = useRef(false);
   const toastTimerRef = useRef(null);
   const lastAutoNotifSignatureRef = useRef('');
+  const autoSaveTimerRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -1011,9 +1012,19 @@ export default function App() {
   const primaryColor = teamData.primaryColor || '#2563eb';
   const accentColor = teamData.accentColor || '#f59e0b';
 
-  const markEdited = () => {
-    isDirtyRef.current = true;
-  };
+ const markEdited = () => {
+  isDirtyRef.current = true;
+
+  if (autoSaveTimerRef.current) {
+    clearTimeout(autoSaveTimerRef.current);
+  }
+
+  autoSaveTimerRef.current = setTimeout(() => {
+    if (isDirtyRef.current) {
+      setSaveRequestSeq((n) => n + 1);
+    }
+  }, 15000);
+};
 
   // 현재 사용자에게 해당 알림 대상(targetAudience)이 맞는지 판별
   const matchesAudience = (targetAudience = 'all') => {
@@ -1489,7 +1500,7 @@ if (data.teamData) {
         setSaveErrorDetail(
           '클라우드 응답이 지연되고 있습니다(70% 구간 타임아웃). Firebase 연결과 규칙을 확인해 주세요.'
         );
-      }, 6000);
+      }, 15000);
 
       try {
         // 공용 사이트 데이터는 모든 계정이 같은 문서를 사용합니다.
@@ -1594,9 +1605,19 @@ adminEmails,
   };
 
   const handleManualSave = () => {
-    markEdited();
-    setSaveRequestSeq((n) => n + 1);
-  };
+  if (autoSaveTimerRef.current) {
+    clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+  }
+
+  markEdited();
+  if (autoSaveTimerRef.current) {
+    clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+  }
+
+  setSaveRequestSeq((n) => n + 1);
+};
 
   useEffect(() => {
     if (!currentUser?.email) return;
