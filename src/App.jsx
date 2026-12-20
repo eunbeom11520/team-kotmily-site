@@ -43,7 +43,7 @@ import {
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
-import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
@@ -301,6 +301,64 @@ const readImageFileAsDataUrl = (file, maxDimension = 900) =>
     reader.onerror = () => reject(new Error('파일을 읽을 수 없습니다.'));
     reader.readAsDataURL(file);
   });
+
+// Firestore 문서 1MiB 제한 대응: data:image/... 이미지는 별도 문서에 저장하고
+// 메인 문서에는 참조 문자열만 남깁니다. 기존 URL 이미지는 그대로 유지합니다.
+const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
+const FIRESTORE_IMAGE_COLLECTION = 'team_velo_images';
+
+const makeFirestoreImageId = (path) =>
+  `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
+
+const splitImageDataForFirestore = (value, path = 'teamData', imageDocs = {}) => {
+  if (typeof value === 'string' && value.startsWith('data:image/')) {
+    const id = makeFirestoreImageId(path);
+    imageDocs[id] = value;
+    return `${FIRESTORE_IMAGE_MARKER}${id}`;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, index) => {
+      const stablePart = item && typeof item === 'object' && item.id
+        ? String(item.id)
+        : String(index);
+      return splitImageDataForFirestore(item, `${path}_${stablePart}`, imageDocs);
+    });
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        splitImageDataForFirestore(item, `${path}_${key}`, imageDocs)
+      ])
+    );
+  }
+  return value;
+};
+
+const hydrateFirestoreImages = async (value, db) => {
+  if (typeof value === 'string' && value.startsWith(FIRESTORE_IMAGE_MARKER)) {
+    const imageId = value.slice(FIRESTORE_IMAGE_MARKER.length);
+    const imageSnap = await getDoc(doc(db, FIRESTORE_IMAGE_COLLECTION, imageId));
+    if (imageSnap.exists() && typeof imageSnap.data()?.data === 'string') {
+      return imageSnap.data().data;
+    }
+    // 이미지 문서를 읽을 수 없는 경우 화면에 잘못된 문자열이 노출되지 않도록 비웁니다.
+    return '';
+  }
+  if (Array.isArray(value)) {
+    return Promise.all(value.map((item) => hydrateFirestoreImages(item, db)));
+  }
+  if (value && typeof value === 'object') {
+    const entries = await Promise.all(
+      Object.entries(value).map(async ([key, item]) => [
+        key,
+        await hydrateFirestoreImages(item, db)
+      ])
+    );
+    return Object.fromEntries(entries);
+  }
+  return value;
+};
 
 function EditableText({
   value,
@@ -1201,11 +1259,19 @@ const enablePushNotifications = async () => {
 
       const unsubDoc = onSnapshot(
         docRef,
-        (snap) => {
+        async (snap) => {
           if (snap.exists() && !isDirtyRef.current) {
             const data = snap.data();
             if (data.teamData) {
-              setTeamData((prev) => ({ ...prev, ...data.teamData }));
+              try {
+                const hydratedTeamData = await hydrateFirestoreImages(data.teamData, db);
+                if (!isDirtyRef.current) {
+                  setTeamData((prev) => ({ ...prev, ...hydratedTeamData }));
+                }
+              } catch (imageLoadError) {
+                console.error('별도 이미지 불러오기 실패:', imageLoadError);
+                setTeamData((prev) => ({ ...prev, ...data.teamData }));
+              }
             }
             if (Array.isArray(data.adminEmails) && data.adminEmails.length > 0) {
               setAdminEmails(Array.from(new Set([DEFAULT_ADMIN_EMAIL, ...data.adminEmails])));
@@ -1392,12 +1458,21 @@ const enablePushNotifications = async () => {
         const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
         const targetDocId = 'state_PUBLIC_MAIN';
         const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
+        // 이미지 본문은 각각 별도 Firestore 문서에 기록하고, 메인 문서에는 참조만 저장합니다.
+        const imageDocs = {};
+        const compactTeamData = splitImageDataForFirestore(teamData, 'teamData', imageDocs);
+        for (const [imageId, imageData] of Object.entries(imageDocs)) {
+          await setDoc(doc(firebaseAuthState.db, FIRESTORE_IMAGE_COLLECTION, imageId), {
+            data: imageData,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        }
         await setDoc(
           docRef,
           {
             recoveryKey: safeKey || 'PUBLIC_MAIN',
             updatedAt: new Date().toISOString(),
-            teamData,
+            teamData: compactTeamData,
             adminEmails,
             approvedMembers,
             memberNicknames,
