@@ -1373,6 +1373,26 @@ if (data.teamData) {
         }
         const normalized = user.email.trim().toLowerCase();
         const googleName = (user.displayName || '').trim();
+        setKnownAccounts((prev) => {
+  const next = {
+    ...prev,
+    [normalized]: {
+      ...(prev[normalized] || {}),
+      email: normalized,
+      name: prev[normalized]?.name || googleName || normalized,
+      titleKey: prev[normalized]?.titleKey || 'general'
+    }
+  };
+
+  try {
+    localStorage.setItem(
+      'team_velo_known_accounts_v1',
+      JSON.stringify(next)
+    );
+  } catch {}
+
+  return next;
+});
         if (googleName) {
           setMemberNicknames((prev) => ({
             ...prev,
