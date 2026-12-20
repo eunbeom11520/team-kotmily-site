@@ -1272,7 +1272,6 @@ const enablePushNotifications = async () => {
     { id: 'achievements', label: '입상', icon: Trophy },
     { id: 'gallery', label: '사진', icon: Camera },
     { id: 'sponsors', label: '스폰서', icon: Handshake },
-    { id: 'join', label: '입단', icon: UserPlus },
     { id: 'members', label: '팀원페이지', icon: Lock }
   ];
 
