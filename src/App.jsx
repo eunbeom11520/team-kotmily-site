@@ -2800,7 +2800,7 @@ adminEmails,
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
-              팀 코틀밀리를 준비하고 있습니다
+              TEAM KOTMILY
             </p>
 
             <div className="mt-6 h-2 w-48 overflow-hidden rounded-full bg-slate-200">
