@@ -142,10 +142,6 @@ const hydrateFirestoreImages = async (value, db) => {
 };
 
 
-const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
-const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
-
-
 
 
 // 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
