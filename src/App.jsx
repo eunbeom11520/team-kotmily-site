@@ -1495,8 +1495,7 @@ if (data.teamData) {
         // 공용 사이트 데이터는 모든 계정이 같은 문서를 사용합니다.
         // safeKey는 기존 저장 코드에서 정의되지 않아 클라우드 쓰기 전에 예외가 발생하던 문제를 수정합니다.
         const safeKey = (recoveryKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
-        hydrateFirestoreImages
-        const docRef = doc(firebaseAuthState.db, 'team_velo_public', targetDocId);
+        const docRef = doc(firebaseAuthState.db, 'team_velo_public', 'state_PUBLIC_MAIN');
         const imageDocs = {};
 const safeTeamData = splitImageDataForFirestore(
   teamData,
