@@ -2413,7 +2413,7 @@ adminEmails,
               <div className="flex flex-wrap gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('join')}
+                  onClick={() => window.open('https://docs.google.com/forms/d/e/1FAIpQLSfu6RkAQrrY-b9484DjBhGtL8NC6gVX5TVUQsJLUUwjc68iDg/closedform', '_blank', 'noopener,noreferrer')}onClick={() => window.open('https://docs.google.com/forms/d/e/1FAIpQLSfu6RkAQrrY-b9484DjBhGtL8NC6gVX5TVUQsJLUUwjc68iDg/closedform', '_blank', 'noopener,noreferrer')}
                   className="px-5 py-3 rounded-xl text-white font-bold text-sm cursor-pointer shadow"
                   style={{ backgroundColor: primaryColor }}
                 >
