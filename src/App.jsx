@@ -1021,7 +1021,7 @@ export default function App() {
   }
 
   setSaveRequestSeq((n) => n + 1);
-
+};
 
   // 현재 사용자에게 해당 알림 대상(targetAudience)이 맞는지 판별
   const matchesAudience = (targetAudience = 'all') => {
