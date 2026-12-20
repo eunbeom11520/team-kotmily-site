@@ -1017,13 +1017,19 @@ export default function App() {
 
   if (autoSaveTimerRef.current) {
     clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
   }
 
-  autoSaveTimerRef.current = setTimeout(() => {
-    if (isDirtyRef.current) {
-      setSaveRequestSeq((n) => n + 1);
-    }
-  }, 15000);
+  setSaveRequestSeq((n) => n + 1);
+};const markEdited = () => {
+  isDirtyRef.current = true;
+
+  if (autoSaveTimerRef.current) {
+    clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+  }
+
+  setSaveRequestSeq((n) => n + 1);
 };
 
   // 현재 사용자에게 해당 알림 대상(targetAudience)이 맞는지 판별
