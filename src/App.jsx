@@ -145,69 +145,7 @@ const hydrateFirestoreImages = async (value, db) => {
 const FIRESTORE_IMAGE_MARKER = '__FIRESTORE_IMAGE__:';
 const FIRESTORE_IMAGE_COLLECTION = 'team_velo_public';
 
-const makeFirestoreImageId = (path) =>
-  `img_${String(path).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 700)}`;
 
-const splitImageDataForFirestore = (value, path = 'teamData', imageDocs = {}) => {
-  if (typeof value === 'string' && value.startsWith('data:image/')) {
-    const id = makeFirestoreImageId(path);
-    imageDocs[id] = value;
-    return `${FIRESTORE_IMAGE_MARKER}${id}`;
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item, index) => {
-      const stablePart = item && typeof item === 'object' && item.id
-        ? String(item.id)
-        : String(index);
-      return splitImageDataForFirestore(item, `${path}_${stablePart}`, imageDocs);
-    });
-  }
-
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        splitImageDataForFirestore(item, `${path}_${key}`, imageDocs)
-      ])
-    );
-  }
-
-  return value;
-};
-
-const hydrateFirestoreImages = async (value, db) => {
-  if (typeof value === 'string' && value.startsWith(FIRESTORE_IMAGE_MARKER)) {
-    const imageId = value.slice(FIRESTORE_IMAGE_MARKER.length);
-    const imageSnap = await getDoc(
-      doc(db, FIRESTORE_IMAGE_COLLECTION, imageId)
-    );
-
-    if (imageSnap.exists() && typeof imageSnap.data()?.data === 'string') {
-      return imageSnap.data().data;
-    }
-
-    return '';
-  }
-
-  if (Array.isArray(value)) {
-    return Promise.all(
-      value.map((item) => hydrateFirestoreImages(item, db))
-    );
-  }
-
-  if (value && typeof value === 'object') {
-    const entries = await Promise.all(
-      Object.entries(value).map(async ([key, item]) => [
-        key,
-        await hydrateFirestoreImages(item, db)
-      ])
-    );
-    return Object.fromEntries(entries);
-  }
-
-  return value;
-};
 
 
 // 네이비(#13193b) + 골드 곡선 M(#e2ad17) 로고 컴포넌트
